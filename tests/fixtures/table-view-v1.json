@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "data_scope": "complete",
+  "source": {"owner": "HSQA_DBN", "artifact_id": "comparison/example", "revision": "sha256:fixture"},
+  "columns": [
+    {"id": "candidate", "title": "Candidate", "kind": "text"},
+    {"id": "distance", "title": "Wasserstein", "kind": "number"},
+    {"id": "samples", "title": "Samples", "kind": "integer"},
+    {"id": "internal", "title": "Internal", "kind": "text", "visible": false}
+  ],
+  "rows": [
+    {"id": "r1", "values": {"candidate": "Alpha", "distance": 0.15, "samples": 10, "internal": "secret-a"}},
+    {"id": "r2", "values": {"candidate": "Beta", "distance": 0.09, "samples": 20, "internal": "secret-b"}},
+    {"id": "r3", "values": {"candidate": "Gamma", "distance": null, "samples": 30, "internal": "secret-c"}},
+    {"id": "r4", "values": {"candidate": "Delta", "distance": 0.13, "samples": 40, "internal": "secret-d"}}
+  ],
+  "view": {
+    "filters": [{"column_id": "samples", "op": "gte", "value": 20}],
+    "sort": [{"column_id": "distance", "direction": "asc"}],
+    "page": {"index": 0, "size": 2}
+  },
+  "capabilities": {"edit": false, "select": true, "export": true}
+}

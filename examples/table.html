@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PAH_Shared — Offline Table Example</title>
+  <link rel="stylesheet" href="../src/pah_shared/static/table.css">
+  <style>body {font-family:system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;color:#24282d}</style>
+</head>
+<body>
+  <h1>Scientific table</h1>
+  <p>Basic read-only table renderer. Filtering and sorting are driven by the view model; export controls and editing are future sprints.</p>
+  <div id="results"></div>
+  <p id="summary" aria-live="polite"></p>
+  <script type="module">
+    import {renderReadOnlyTable} from '../src/pah_shared/static/table_view.mjs';
+    const model = {
+      schema_version:'1.0', data_scope:'complete',
+      source:{owner:'example',artifact_id:'trial/summary',revision:'1'},
+      columns:[
+        {id:'candidate',title:'Candidate',kind:'text'},
+        {id:'wasserstein',title:'Wasserstein',kind:'number'},
+        {id:'samples',title:'Samples',kind:'integer'}
+      ],
+      rows:[
+        {id:'a',values:{candidate:'Bernoulli',wasserstein:0.12345,samples:128}},
+        {id:'b',values:{candidate:'Student-t',wasserstein:0.09123,samples:128}},
+        {id:'c',values:{candidate:'Gaussian',wasserstein:null,samples:128}}
+      ],
+      view:{sort:[{column_id:'wasserstein',direction:'asc'}],page:{index:0,size:50}},
+      capabilities:{edit:false,select:true,export:false}
+    };
+    const displayed = renderReadOnlyTable(document.getElementById('results'),model,{label:'Example scientific comparison'});
+    document.getElementById('summary').textContent = `${displayed.total_filtered_rows} rows. Original numeric values preserved.`;
+  </script>
+</body>
+</html>
