@@ -101,6 +101,10 @@ def validate_snapshot(snapshot: Mapping[str, Any]) -> dict:
             raise TableContractError(f"Duplicate row ID: {rid}")
         row_ids.add(rid)
         values = _object(row.get("values"), f"rows[{idx}].values")
+        if "display_values" in row:
+            display_values = _object(row["display_values"], f"rows[{idx}].display_values")
+            if any(key not in col_ids or not isinstance(value, str) for key, value in display_values.items()):
+                raise TableContractError("display_values require known columns and text")
         for key, value in values.items():
             if key not in col_ids:
                 raise TableContractError(f"Unknown value column: {key}")
@@ -257,7 +261,10 @@ def select_view(snapshot: Mapping[str, Any], *, scope: str = "current_page") -> 
         "data_scope": s["data_scope"],
         "source": s["source"],
         "columns": [{"id": c["id"], "title": c["title"], "kind": c["kind"]} for c in visible],
-        "rows": [{"id": r["id"], "values": {c["id"]: r["values"].get(c["id"]) for c in visible}} for r in matched],
+        "rows": [{"id": r["id"], "values": {c["id"]: r["values"].get(c["id"]) for c in visible},
+                  **({"display_values": {c["id"]: r["display_values"][c["id"]]
+                     for c in visible if c["id"] in r["display_values"]}}
+                     if "display_values" in r else {})} for r in matched],
         "total_filtered_rows": total,
         "page": s["view"]["page"],
         "view": {"search": s["view"]["search"], "filters": s["view"]["filters"], "sort": s["view"]["sort"]},

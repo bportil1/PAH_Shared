@@ -6,7 +6,7 @@ from importlib.resources import files
 
 from .table_view import TableContractError, select_view, validate_snapshot
 
-__version__ = "0.1.0"
+__version__ = "0.4.0"
 TABLE_CONTRACT_VERSION = "1.0"
 
 
@@ -15,7 +15,7 @@ def static_asset(name: str):
 
     Use importlib.resources.as_file(...) when an actual filesystem path is needed.
     """
-    if name not in {"table_view.mjs", "table.css"}:
+    if name not in {"table_view.mjs", "table_component.mjs", "table_exports.mjs", "matrix_editor.mjs", "table.css", "matrix.css", "plot_adapter.mjs", "graph_adapter.mjs", "hierarchy_adapter.mjs"}:
         raise ValueError("Unknown PAH_Shared static asset")
     return files("pah_shared").joinpath("static", name)
 

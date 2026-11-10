@@ -59,6 +59,12 @@ export function validateSnapshot(input) {
     object(r, `rows[${index}]`); id(r.id, `rows[${index}].id`);
     if (rowIds.has(r.id)) throw new TableContractError(`Duplicate row ID: ${r.id}`);
     rowIds.add(r.id); object(r.values, `rows[${index}].values`);
+    if (r.display_values !== undefined) {
+      object(r.display_values, `rows[${index}].display_values`);
+      for (const [key, value] of Object.entries(r.display_values)) {
+        if (!ids.has(key) || typeof value !== 'string') throw new TableContractError('display_values require known columns and text');
+      }
+    }
     for (const [key, value] of Object.entries(r.values)) {
       if (!ids.has(key)) throw new TableContractError(`Unknown value column: ${key}`);
       cell(value, colKinds.get(key), `row[${r.id}].${key}`);
@@ -163,7 +169,8 @@ export function selectView(input, { scope = 'current_page' } = {}) {
   return {
     schema_version: '1.0', scope, data_scope: s.data_scope, source: s.source,
     columns,
-    rows: selected.map(row => ({ id: row.id, values: Object.fromEntries(columns.map(c => [c.id, row.values[c.id] ?? null])) })),
+    rows: selected.map(row => ({ id: row.id, values: Object.fromEntries(columns.map(c => [c.id, row.values[c.id] ?? null])),
+      ...(row.display_values ? {display_values: Object.fromEntries(columns.filter(c => Object.hasOwn(row.display_values, c.id)).map(c => [c.id, row.display_values[c.id]]))} : {}) })),
     total_filtered_rows: total, page: s.view.page,
     view: { search: s.view.search, filters: s.view.filters, sort: s.view.sort },
   };
