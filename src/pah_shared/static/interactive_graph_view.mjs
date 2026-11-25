@@ -17,11 +17,16 @@ export class InteractiveGraphContractError extends Error {
 const fail = message => { throw new InteractiveGraphContractError(message); };
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const string = (value, name, max=240, required=true) => {
-  if (typeof value !== 'string' || value.length > max || (required && !value)) fail(`${name}: expected ${required?'nonempty ':''}string <= ${max}`);
+  // Source identities and labels may be arbitrarily long; only their type and
+  // required/non-empty semantics are part of the presentation contract.
+  if (typeof value !== 'string' || (required && !value)) fail(`${name}: expected ${required?'nonempty ':''}string`);
   return value;
 };
 const number = value => typeof value === 'number' && Number.isFinite(value);
-const limits = Object.freeze({nodes:5000,edges:15000,renderNodes:450,renderEdges:850,groups:300,metrics:16});
+// Rendering budgets bound *one DOM frame*, never the size of the source graph.
+// Validated source graphs retain all nodes/edges in memory; large sources use
+// faithful, explicitly labelled overview and paged drill-down presentations.
+const limits = Object.freeze({renderNodes:450,renderEdges:850,overviewGroups:72,metrics:16});
 const SVG_NS = 'http://www.w3.org/2000/svg';
 function el(doc,name,attrs={},text=null) {
   const item = doc.createElementNS(SVG_NS,name);
@@ -38,8 +43,8 @@ export function validateInteractiveGraphView(input) {
   const source_revision = string(input.source_revision,'source_revision',240);
   const graph_role = string(input.graph_role,'graph_role',96);
   const title = string(input.title ?? '', 'title',240,false);
-  if (!Array.isArray(input.nodes) || input.nodes.length > limits.nodes) fail('Node array missing or exceeds 5000');
-  if (!Array.isArray(input.edges) || input.edges.length > limits.edges) fail('Edge array missing or exceeds 15000');
+  if (!Array.isArray(input.nodes)) fail('Node array missing');
+  if (!Array.isArray(input.edges)) fail('Edge array missing');
   const ids = new Set(), edgeIds = new Set(), groups = new Set();
   const nodes=input.nodes.map((n,i)=>{
     if (!record(n)) fail(`nodes[${i}] must be an object`);
@@ -57,7 +62,6 @@ export function validateInteractiveGraphView(input) {
     }
     return {id,label,kind,group,position};
   });
-  if(groups.size>limits.groups) fail('Too many display groups');
   const edges=input.edges.map((e,i)=>{
     if (!record(e)) fail(`edges[${i}] must be an object`);
     const id=string(e.id,`edges[${i}].id`,128);
@@ -138,8 +142,8 @@ export function interactiveGraphLayout(view) {
 
 /** The graph-trace algorithm is ported from pyPIQUE's traceSources/traceInContext.
  * Only edges explicitly opted into provenance tracing are traversed. */
-export function interactiveGraphTrace(input, selectedId, {context=false}={}) {
-  const model=validateInteractiveGraphView(input),known=new Set(model.nodes.map(n=>n.id));
+function traceValidated(model, selectedId, {context=false}={}) {
+  const known=new Set(model.nodes.map(n=>n.id));
   if(!known.has(selectedId)) return {nodes:new Set(),edges:new Set()};
   const forward=new Map(),reverse=new Map();
   for(const edge of model.edges) {
@@ -156,6 +160,9 @@ export function interactiveGraphTrace(input, selectedId, {context=false}={}) {
     while(ancestors.length){const id=ancestors.pop();if(seen.has(id))continue;seen.add(id);
       for(const item of reverse.get(id)??[]){nodes.add(item.neighbor);edges.add(item.edgeId);ancestors.push(item.neighbor);}}}
   return {nodes,edges};
+}
+export function interactiveGraphTrace(input, selectedId, options={}) {
+  return traceValidated(validateInteractiveGraphView(input),selectedId,options);
 }
 
 /** pyPIQUE's layerOverview, generalized: summaries are explicitly display-only. */
@@ -195,17 +202,36 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
   if(typeof onSelect!=='function'||typeof onViewportChange!=='function') fail('Event callbacks must be functions');
   validDimensions(width,height);
   let model=validateInteractiveGraphView(input),selected=null,dragging=null,destroyed=false;
-  let manualOverview=false,groupFocus=null,groupPage=0,focusOnly=false;
+  let manualOverview=false,groupFocus=null,groupPage=0,overviewPage=0,edgePage=0,focusOnly=false;
   const PAGE_SIZE=12;
   let camera={x:0,y:0,zoom:1};
   let lastCoverage=null;
+  let knownIds={nodes:new Set(model.nodes.map(n=>n.id)),edges:new Set(model.edges.map(e=>e.id))};
+  let cachedTrace=null;
+  let overviewCache=null;
+  const fullOverview=()=>overviewCache ?? (overviewCache=interactiveLayerOverview(model));
+  function overviewPageView() {
+    const overview=fullOverview(), count=Math.max(1,Math.ceil(overview.nodes.length/limits.overviewGroups));
+    overviewPage=Math.min(overviewPage,count-1);
+    const pageNodes=overview.nodes.slice(overviewPage*limits.overviewGroups,(overviewPage+1)*limits.overviewGroups);
+    const keep=new Set(pageNodes.map(n=>n.id));
+    // Edges between summary groups on the displayed page are only a presentation
+    // subset. Every original edge remains part of the verified source graph.
+    const allEdges=overview.edges.filter(e=>keep.has(e.source)&&keep.has(e.target));
+    const edgePages=Math.max(1,Math.ceil(allEdges.length/limits.renderEdges));
+    edgePage=Math.min(edgePage,edgePages-1);
+    return {...overview,nodes:pageNodes,edges:allEdges.slice(edgePage*limits.renderEdges,(edgePage+1)*limits.renderEdges),
+      coverage:{...overview.coverage,rendered_nodes:pageNodes.length,rendered_edges:Math.min(limits.renderEdges,allEdges.length-edgePage*limits.renderEdges),
+        page_index:overviewPage,page_count:count,edge_page_index:edgePage,edge_page_count:edgePages},
+      automaticOverview:true};
+  }
   const svg=el(document,'svg',{viewBox:`0 0 ${width} ${height}`,role:'group',tabindex:'0',
     'aria-label':model.title || 'Interactive scientific graph',class:'pah-interactive-graph'});
   container.replaceChildren(svg);
-  const ids=()=>({nodes:new Set(model.nodes.map(n=>n.id)),edges:new Set(model.edges.map(e=>e.id))});
+  const ids=()=>knownIds;
   function notifyViewport() {if(destroyed)return;onViewportChange({view_id:model.view_id,source_revision:model.source_revision,camera:{...camera},coverage:copy(lastCoverage)});}
   function visibleGraph() {
-    if(manualOverview && !selected) return interactiveLayerOverview(model);
+    if(manualOverview && !selected) return overviewPageView();
     const nodes=model.nodes,edges=model.edges;
     let visibleNodes=nodes, visibleEdges=edges,scope=model.display.coverage.scope;
     if(groupFocus!==null) {
@@ -214,9 +240,27 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
       for(const edge of edges){if(base.has(edge.source) && !base.has(edge.target)) neighbor.push(edge.target);
         if(base.has(edge.target) && !base.has(edge.source)) neighbor.push(edge.source);}
       const keep=new Set([...base,...[...new Set(neighbor)].sort().slice(0,72)]);
+      // When source navigation chooses a specific edge, its two original
+      // endpoints must remain visible even in a very high-degree neighborhood.
+      if(selected?.kind==='edge') {
+        const chosen=edges.find(e=>e.id===selected.id);
+        if(chosen && (base.has(chosen.source)||base.has(chosen.target))) {
+          keep.add(chosen.source);keep.add(chosen.target);
+        }
+      }
       visibleNodes=nodes.filter(n=>keep.has(n.id));
       visibleEdges=edges.filter(e=>keep.has(e.source)&&keep.has(e.target)&&(base.has(e.source)||base.has(e.target)));
-      scope='page';
+      // Dense pages are split into labeled edge pages instead of bouncing back
+      // to a one-node overview or silently discarding the tail.
+      const edgePages=Math.max(1,Math.ceil(visibleEdges.length/limits.renderEdges));
+      edgePage=Math.min(edgePage,edgePages-1);
+      const originalEdgeCount=visibleEdges.length;
+      visibleEdges=visibleEdges.slice(edgePage*limits.renderEdges,(edgePage+1)*limits.renderEdges);
+      return {nodes:visibleNodes,edges:visibleEdges,coverage:{scope:'page',
+        total_nodes:model.display.coverage.total_nodes,total_edges:model.display.coverage.total_edges,
+        rendered_nodes:visibleNodes.length,rendered_edges:visibleEdges.length,
+        page_index:groupPage,page_count:Math.max(1,Math.ceil(nodes.filter(n=>n.group===groupFocus).length/PAGE_SIZE)),
+        edge_page_index:edgePage,edge_page_count:edgePages,eligible_edges:originalEdgeCount}};
     } else if(focusOnly && selected?.kind==='node') {
       const traced=interactiveGraphTrace(model,selected.id);
       visibleNodes=nodes.filter(n=>traced.nodes.has(n.id));visibleEdges=edges.filter(e=>traced.edges.has(e.id));scope='filtered';
@@ -224,8 +268,7 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
     if(visibleNodes.length>limits.renderNodes || visibleEdges.length>limits.renderEdges) {
       // A large graph is *not* truncated invisibly. Use a labelled layer overview,
       // then page into real nodes, as pyPIQUE's explorer does.
-      const summary=interactiveLayerOverview(model);
-      return {...summary,automaticOverview:true};
+      return overviewPageView();
     }
     return {nodes:visibleNodes,edges:visibleEdges,
       coverage:{scope,total_nodes:model.display.coverage.total_nodes,total_edges:model.display.coverage.total_edges,
@@ -255,7 +298,10 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
     svg.setAttribute('aria-label',`${model.title||'Scientific graph'}; ${current.coverage.scope} view showing ${current.coverage.rendered_nodes} nodes and ${current.coverage.rendered_edges} edges of ${current.coverage.total_nodes} nodes and ${current.coverage.total_edges} edges`);
     const group=el(document,'g',{transform:`translate(${camera.x} ${camera.y}) scale(${camera.zoom})`});
     svg.appendChild(group);
-    const trace=selected?.kind==='node' ? interactiveGraphTrace(model,selected.id,{context:!focusOnly}):{nodes:new Set(),edges:new Set()};
+    if(selected?.kind==='node' && (!cachedTrace || cachedTrace.id!==selected.id || cachedTrace.context===focusOnly)) {
+      cachedTrace={id:selected.id,context:!focusOnly,value:traceValidated(model,selected.id,{context:!focusOnly})};
+    }
+    const trace=selected?.kind==='node' ? cachedTrace.value : {nodes:new Set(),edges:new Set()};
     const hasTrace=selected?.kind==='node' && !current.summary_ids;
     const byId=new Map(positions);
     const edgeLayer=el(document,'g',{'data-layer':'edges'});
@@ -323,8 +369,38 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
   function select(kind,id,{recenter=false}={}){
     if(destroyed)return false;
     const known=ids();if(!['node','edge'].includes(kind)||!known[`${kind}s`].has(id))return false;
-    manualOverview=false;groupFocus=null;focusOnly=false;
+    manualOverview=false;focusOnly=false;
+    // Direct selection from the linked-record navigator must expose a real node
+    // even when the automatic overview is active. Never treat a summary as it.
+    if(kind==='node' && model.nodes.length>limits.renderNodes) {
+      const node=model.nodes.find(n=>n.id===id);
+      groupFocus=node.group;
+      const groupNodes=model.nodes.filter(n=>n.group===groupFocus);
+      groupPage=Math.floor(groupNodes.findIndex(n=>n.id===id)/PAGE_SIZE);
+      edgePage=0;
+    } else if (kind==='edge' && model.edges.length>limits.renderEdges) {
+      const edge=model.edges.find(e=>e.id===id);
+      const node=model.nodes.find(n=>n.id===edge.source);
+      groupFocus=node?.group??null;
+      const groupNodes=model.nodes.filter(n=>n.group===groupFocus);
+      groupPage=Math.max(0,Math.floor(groupNodes.findIndex(n=>n.id===edge.source)/PAGE_SIZE));
+      edgePage=0;
+    } else {groupFocus=null;}
     selected={kind,id};
+    if(kind==='edge' && groupFocus!==null) {
+      const edge=model.edges.find(e=>e.id===id);
+      const main=model.nodes.filter(n=>n.group===groupFocus).slice(groupPage*PAGE_SIZE,(groupPage+1)*PAGE_SIZE);
+      const base=new Set(main.map(n=>n.id)),neighbor=new Set();
+      for(const item of model.edges) {
+        if(base.has(item.source))neighbor.add(item.target);
+        if(base.has(item.target))neighbor.add(item.source);
+      }
+      const keep=new Set([...base,...[...neighbor].sort().filter(n=>!base.has(n)).slice(0,72),edge.source,edge.target]);
+      const eligible=model.edges.filter(item=>keep.has(item.source)&&keep.has(item.target)&&
+        (base.has(item.source)||base.has(item.target)));
+      const edgeIndex=eligible.findIndex(item=>item.id===id);
+      if(edgeIndex>=0)edgePage=Math.floor(edgeIndex/limits.renderEdges);
+    }
     if(recenter){
       const current=visibleGraph(),positions=positionsFor(current);
       const point=kind==='node'?positions.get(id):(()=>{const edge=model.edges.find(e=>e.id===id);
@@ -355,20 +431,32 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
     get svg(){return svg;},get selection(){return selected?{...selected}:null;},
     get coverage(){return copy(lastCoverage);},get camera(){return {...camera};},
     select,fit,zoom,
-    overview(){manualOverview=true;groupFocus=null;selected=null;focusOnly=false;fit();},
-    context(){manualOverview=false;groupFocus=null;focusOnly=false;fit();},
+    overview(){manualOverview=true;groupFocus=null;selected=null;focusOnly=false;overviewPage=0;edgePage=0;fit();},
+    context(){manualOverview=false;groupFocus=null;focusOnly=false;overviewPage=0;edgePage=0;fit();},
     focusSources(value){focusOnly=Boolean(value);manualOverview=false;groupFocus=null;fit();},
     get focusOnly(){return focusOnly;},
-    nextPage(){if(groupFocus===null)return;const count=model.nodes.filter(n=>n.group===groupFocus).length;
-      if((groupPage+1)*PAGE_SIZE<count){groupPage++;fit();}},
-    previousPage(){if(groupFocus!==null && groupPage>0){groupPage--;fit();}},
+    nextPage(){
+      if(groupFocus===null){const pages=Math.ceil(fullOverview().nodes.length/limits.overviewGroups);
+        if(edgePage+1<(lastCoverage?.edge_page_count??1)){edgePage++;fit();}
+        else if(overviewPage+1<pages){overviewPage++;edgePage=0;fit();}return;}
+      if(edgePage+1<(lastCoverage?.edge_page_count??1)){edgePage++;fit();return;}
+      const count=model.nodes.filter(n=>n.group===groupFocus).length;
+      if((groupPage+1)*PAGE_SIZE<count){groupPage++;edgePage=0;fit();}
+    },
+    previousPage(){
+      if(groupFocus===null){if(edgePage>0){edgePage--;fit();}
+        else if(overviewPage>0){overviewPage--;edgePage=0;fit();}return;}
+      if(edgePage>0){edgePage--;fit();return;}
+      if(groupPage>0){groupPage--;edgePage=0;fit();}
+    },
     get viewDescription(){return groupFocus!==null?`Group ${groupFocus}, page ${groupPage+1} · source totals preserved`:
       lastCoverage?.scope==='collapsed'?'Layer overview (display summaries; original graph unchanged)':
         focusOnly?'Recorded directed trace':'Graph in context';},
     update(next,{preserveSelection=false}={}){
       if(destroyed)fail('Viewer destroyed');
       const normalized=validateInteractiveGraphView(next),same=normalized.view_id===model.view_id&&normalized.source_revision===model.source_revision;
-      model=normalized;manualOverview=false;groupFocus=null;focusOnly=false;
+      model=normalized;knownIds={nodes:new Set(model.nodes.map(n=>n.id)),edges:new Set(model.edges.map(e=>e.id))};
+      cachedTrace=null;overviewCache=null;overviewPage=0;edgePage=0;manualOverview=false;groupFocus=null;focusOnly=false;
       if(!same || !preserveSelection || !(selected && ids()[`${selected.kind}s`].has(selected.id)))selected=null;
       svg.setAttribute('aria-label',model.title||'Interactive scientific graph');fit();
     },

@@ -201,3 +201,45 @@ test('destroy removes view and disallows update; no automatic fetch or storage',
   assert.equal(root.children.length,0);
   assert.throws(()=>viewer.update(example()),InteractiveGraphContractError);
 });
+
+
+test('large verified graphs have no fixed total count cap; renderer uses honest pages',()=>{
+  const m=example();m.nodes=[];m.edges=[];m.overlays={nodes:{},edges:{}};
+  for(let i=0;i<5101;i++)m.nodes.push({id:`n${i}`,label:`Node ${i}`,kind:'field',group:`group-${i%200}`});
+  for(let i=0;i<15101;i++)m.edges.push({id:`e${i}`,source:`n${i%5101}`,target:`n${(i+1)%5101}`,kind:'link',directed:false});
+  m.display.coverage={scope:'exhaustive',total_nodes:m.nodes.length,total_edges:m.edges.length};
+  assert.equal(validateInteractiveGraphView(m).nodes.length,5101);
+  const {viewer}=mount(m);
+  assert.equal(viewer.coverage.scope,'collapsed');
+  assert.equal(viewer.coverage.total_edges,15101);
+  assert.ok(viewer.coverage.rendered_nodes<=72);
+  assert.ok(viewer.coverage.page_count>1);
+  const original=viewer.coverage.page_index;viewer.nextPage();
+  assert.ok(viewer.coverage.page_index>original || viewer.coverage.edge_page_index>0);
+  assert.equal(viewer.select('node','n5100',{recenter:true}),true);
+  assert.equal(viewer.selection.id,'n5100');
+  assert.equal(viewer.coverage.scope,'page');
+});
+
+
+test('long source identities remain exact in the validated view',()=>{
+  const input=example();const id='source:'+'long'.repeat(100);
+  input.nodes[0].id=id;input.nodes[0].label='Label '.repeat(80);
+  input.edges[0].source=id;
+  const view=validateInteractiveGraphView(input);
+  assert.equal(view.nodes[0].id,id);
+  assert.equal(view.nodes[0].label,input.nodes[0].label);
+});
+
+
+test('direct selection reveals late dense edges without discarding identities',()=>{
+  const m=example();m.edges=[];
+  for(let i=0;i<3000;i++)m.edges.push({id:`dense-${i}`,source:'root',target:'child',kind:'link',directed:false});
+  m.display.coverage.total_edges=m.edges.length;
+  const {viewer,root}=mount(m);
+  assert.equal(viewer.select('edge','dense-2999',{recenter:true}),true);
+  assert.equal(viewer.selection.id,'dense-2999');
+  assert.ok(byEdge(root,'dense-2999'));
+  assert.equal(viewer.coverage.scope,'page');
+  assert.ok(viewer.coverage.edge_page_index>=1);
+});

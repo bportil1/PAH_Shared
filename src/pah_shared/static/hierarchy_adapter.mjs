@@ -5,7 +5,7 @@ export class HierarchyContractError extends Error {
 const fail = message => { throw new HierarchyContractError(message); };
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 function str(value, name, max, required=false) {
-  if (typeof value !== 'string' || value.length > max || (required && !value)) fail(`${name} must be ${required ? 'a nonempty ' : 'a '}string at most ${max} characters`);
+  if (typeof value !== 'string' || (required && !value)) fail(`${name} must be ${required ? 'a nonempty ' : 'a '}string`);
   return value;
 }
 /**
@@ -15,7 +15,7 @@ function str(value, name, max, required=false) {
 export function validateHierarchyModel(input) {
   if (!object(input) || input.schema !== 'pah-shared.hierarchy@1') fail('Unsupported hierarchy schema');
   const title = str(input.title ?? '', 'title', 240);
-  if (!Array.isArray(input.nodes) || input.nodes.length > 5000) fail('nodes must be an array with at most 5000 entries');
+  if (!Array.isArray(input.nodes)) fail('nodes must be an array');
   const ids = new Set();
   const nodes = input.nodes.map((node, i) => {
     if (!object(node)) fail(`nodes[${i}] must be an object`);
@@ -47,7 +47,6 @@ export function validateHierarchyModel(input) {
     while (chain.length) {
       const item = chain.pop();
       parentDepth += 1;
-      if (parentDepth > 64) fail('Hierarchy exceeds maximum depth 64');
       depth.set(item.id, parentDepth);
     }
   }
