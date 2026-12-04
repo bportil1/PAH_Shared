@@ -1,0 +1,82 @@
+/* Read-only association matrices, independent of host theme and matrix editor.
+ * All fills are opaque and each palette step owns its matching foreground.
+ * Strength is a display bucket, never an admission limit or a scientific value.
+ * The complete table remains in the DOM; scrolling does not sample it. */
+.pah-readonly-matrix-scroll {
+  box-sizing: border-box;
+  position: relative;
+  isolation: isolate;
+  width: 100%; min-width: 0; max-width: 100%;
+  max-height: min(36rem, 65vh);
+  overflow: auto;
+  background: #ffffff; color: #172b3c; color-scheme: light;
+  border: 1px solid #aebfcd; border-radius: 4px;
+  --pah-matrix-row-label-width: clamp(6rem, 20vw, 13rem);
+  --pah-matrix-column-width: 7rem;
+}
+.pah-readonly-matrix-scroll:focus-visible { outline: 2px solid #17679c; outline-offset: 2px; }
+.pah-readonly-matrix-scroll > table.pah-readonly-matrix {
+  width: max-content; min-width: 0; max-width: none;
+  table-layout: auto; border-collapse: separate; border-spacing: 0;
+  border: 0; margin: 0; background: #fff; color: #172b3c;
+  font: 500 .8rem/1.4 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  --pah-matrix-fill: #ffffff; --pah-matrix-ink: #172b3c;
+}
+.pah-readonly-matrix-scroll > .pah-readonly-matrix :is(th, td) {
+  box-sizing: border-box; border: 0; border-right: 1px solid #c4d1dc;
+  border-bottom: 1px solid #c4d1dc; padding: 0;
+  vertical-align: middle; text-align: center;
+  font: inherit; letter-spacing: normal; text-transform: none;
+}
+.pah-readonly-matrix-scroll > .pah-readonly-matrix th {
+  background: #e8f0f7; color: #172b3c; font-weight: 650;
+  white-space: normal; overflow-wrap: anywhere;
+}
+.pah-readonly-matrix-scroll > .pah-readonly-matrix thead th { position: sticky; top: 0; z-index: 2; }
+.pah-readonly-matrix-scroll > .pah-readonly-matrix tbody th { position: sticky; left: 0; z-index: 1; text-align: left; }
+.pah-readonly-matrix-scroll > .pah-readonly-matrix thead th:first-child { left: 0; z-index: 3; }
+.pah-readonly-matrix-scroll > .pah-readonly-matrix .pah-matrix-label {
+  display: block; box-sizing: border-box;
+  width: var(--pah-matrix-column-width); padding: .35rem .4rem;
+  white-space: normal; overflow-wrap: anywhere; word-break: normal;
+  max-height: 6em; overflow: hidden; text-overflow: ellipsis;
+}
+.pah-readonly-matrix-scroll > .pah-readonly-matrix th:first-child .pah-matrix-label {
+  width: var(--pah-matrix-row-label-width); text-align: left;
+}
+/* Each cell owns both colors, including the zero/unknown/diagonal states. */
+.pah-readonly-matrix-scroll > .pah-readonly-matrix td {
+  min-width: var(--pah-matrix-column-width);
+  background: var(--pah-matrix-fill); color: var(--pah-matrix-ink);
+}
+.pah-readonly-matrix td[data-strength="1"] { --pah-matrix-fill: #e0f3ef; --pah-matrix-ink: #172b3c; }
+.pah-readonly-matrix td[data-strength="2"] { --pah-matrix-fill: #a8d9ce; --pah-matrix-ink: #172b3c; }
+.pah-readonly-matrix td[data-strength="3"] { --pah-matrix-fill: #26766b; --pah-matrix-ink: #ffffff; }
+.pah-readonly-matrix td[data-strength="4"] { --pah-matrix-fill: #07564d; --pah-matrix-ink: #ffffff; }
+.pah-readonly-matrix td[data-matrix-palette="blue"][data-strength="1"] { --pah-matrix-fill: #e4eff9; --pah-matrix-ink: #172b3c; }
+.pah-readonly-matrix td[data-matrix-palette="blue"][data-strength="2"] { --pah-matrix-fill: #aecce6; --pah-matrix-ink: #172b3c; }
+.pah-readonly-matrix td[data-matrix-palette="blue"][data-strength="3"] { --pah-matrix-fill: #356b99; --pah-matrix-ink: #ffffff; }
+.pah-readonly-matrix td[data-matrix-palette="blue"][data-strength="4"] { --pah-matrix-fill: #1e4d78; --pah-matrix-ink: #ffffff; }
+.pah-readonly-matrix-scroll > .pah-readonly-matrix td[data-matrix-state="diagonal"] { --pah-matrix-fill: #e8f0f7; --pah-matrix-ink: #172b3c; }
+.pah-readonly-matrix-scroll > .pah-readonly-matrix td[data-matrix-state="unavailable"] { --pah-matrix-fill: #f4f5f6; --pah-matrix-ink: #4d5d69; }
+/* Override generic anchor/visited/button styling only inside this component.
+ * The control uses the *same opaque fill* as the cell. No brightness filter,
+ * opacity, text shadow or host background may invalidate the color pairing. */
+.pah-readonly-matrix-scroll > .pah-readonly-matrix td > .pah-matrix-value {
+  display: block; box-sizing: border-box; width: 100%; min-width: 0;
+  margin: 0; padding: .4rem .3rem; border: 0; border-radius: 0;
+  background: var(--pah-matrix-fill); color: var(--pah-matrix-ink);
+  text-shadow: none; text-align: center; text-transform: none;
+  font: 650 .8rem/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+  white-space: nowrap; letter-spacing: normal; filter: none; opacity: 1;
+}
+.pah-readonly-matrix-scroll > .pah-readonly-matrix td > :is(a, button).pah-matrix-value { cursor: pointer; }
+.pah-readonly-matrix-scroll > .pah-readonly-matrix td > a.pah-matrix-value { text-decoration: underline; text-underline-offset: 2px; }
+.pah-readonly-matrix-scroll > .pah-readonly-matrix td > .pah-matrix-value:is(:focus-visible, :hover, [aria-current="true"]) {
+  outline: 2px solid currentColor; outline-offset: -3px; filter: none;
+}
+.pah-readonly-matrix-scroll > .pah-readonly-matrix [hidden] { display: none !important; }
+@media (forced-colors: active) {
+  .pah-readonly-matrix-scroll > .pah-readonly-matrix td > .pah-matrix-value { border: 1px solid ButtonText; }
+}
