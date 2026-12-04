@@ -1,0 +1,84 @@
+# PAH_Shared — User and Consumer Manual
+
+**PREPARED & AUTHORED BY BRYAN PORTILLO**  
+**Audience:** Research software integrators, application developers, and scientific users  
+**Edition:** December 2026 · Source-aligned to PAH_Shared 0.4.0
+
+## 1. Purpose and responsibilities
+
+PAH_Shared supplies common visual components for independent scientific applications. It is a presentation-and-contract package, not a host service. Use it when a dataset, matrix, chart, network, or hierarchy should be displayed consistently without copying a separate UI implementation into every application.
+
+**Consumer-owned decisions:** The owning application selects scientific data and its units, constructs snapshots, controls access, persists changes, performs calculations, and handles full-data queries. PAH_Shared validates/presents what it receives; it does not authorize an operation merely because a control is visible.
+
+## 2. Table snapshots and read-only rendering
+
+The Python entry points are `pah_shared.validate_snapshot(snapshot)` and `pah_shared.select_view(snapshot, scope=...)`. The corresponding browser functions are `validateSnapshot`, `selectView`, and `renderReadOnlyTable` in `table_view.mjs`. `table_component.mjs` supplies `mountTable` and `autoMountTables` for the richer browser grid.
+
+A table snapshot includes:
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | Version of the shared view-model contract (`1.0`) |
+| `data_scope` | `complete` for full data or `server_page` for an explicitly paged window |
+| `source` | Owner, artifact identity, and revision |
+| `columns` | Stable column IDs, display titles, and value types |
+| `rows` | Stable row IDs and column-keyed values |
+| `view` | Presentation preferences, page index/size, and supported filters/sorts |
+
+The renderer may sort, filter, and paginate a **complete** snapshot. A `server_page` contains only a known window. An operation requesting *all matching rows* from such a window is rejected rather than silently treating the visible page as the entire dataset.
+
+**Scientific caution:** View filters and display formatting do not alter the recorded data or establish statistical validity. A summary shown from a partial window must not be presented as an all-data statistic.
+
+## 3. Table exports and interaction
+
+`table_exports.mjs` supplies `exportCsv`, `exportTex`, and `exportSvg`. The interactive table component exposes CSV/TeX/SVG/PNG output using the selected validated view. For complete snapshots, the default export scope is the filtered/sorted matching dataset rather than merely the current page. For server windows, the owning application must provide an authorized complete snapshot or query if a full export is requested.
+
+Browser consumers can mount a table directly with `mountTable(container, snapshot, options)`, or place the snapshot on a `data-pah-shared-table` element and call `autoMountTables()`. Cell activation is a callback supplied by the consumer; it is not a PAH_Shared write operation.
+
+## 4. Editable scientific matrices
+
+`matrix_editor.mjs` provides `mountMatrixEditor(root, {loadPage, saveDraft, onSaved, validateCell})`. The consumer supplies the backing page and decides whether a draft can be saved. The component supports editing, keyboard and selection behavior, clipboard operations, undo/redo, and controlled draft saving. Stable source coordinates are used rather than silently mapping draft edits through a table's user-facing sort order.
+
+Use `parseMatrixTSV` and `formatMatrixTSV` for tab-separated clipboard data. The component is not a database and does not automatically resolve simultaneous edits in two independent application processes.
+
+## 5. Plots, graphs, and hierarchy
+
+| Asset | Public functions | Purpose |
+| --- | --- | --- |
+| `plot_adapter.mjs` | `validatePlotModel`, `plotViewport`, `renderPlotSVG` | Model validation and SVG plot rendering |
+| `graph_adapter.mjs` | `validateGraphModel`, `graphViewport`, `renderGraphSVG` | Neutral graph-model validation and SVG output |
+| `hierarchy_adapter.mjs` | `validateHierarchyModel`, `hierarchyRows`, `renderHierarchyDOM` | Hierarchical data display |
+| `interactive_graph_view.mjs` | `validateInteractiveGraphView`, `mountInteractiveGraph`, `interactiveGraphTrace`, `interactiveLayerOverview` | Local interactive graph inspection and navigation |
+
+The interactive graph view adds a higher-level browser workbench around a validated graph. It remains neutral to the graph's original meaning: MI values, AST dependencies, and XML path relationships are not interchangeable measures. The owning module must supply the correct labels, edges, meanings, and units.
+
+The `static_asset(name)` Python helper exposes an explicit subset of packaged assets; obtain additional bundled assets using `importlib.resources.files("pah_shared").joinpath("static", name)` where appropriate. The package does not register a web route automatically.
+
+## 6. Integrating with existing applications
+
+1. Install PAH_Shared in the **consumer application's own environment**.
+2. Build a snapshot or neutral view model using the owning application's data adapter.
+3. Serve the `.mjs` and `.css` assets from the local application's static route or copy them into its packaged assets.
+4. Mount the selected component in a compatible browser document. Supply consumer callbacks only for operations the module supports.
+5. Verify input validation, export scope, the absence of silent truncation, and scientific meaning in the actual consuming application.
+
+There is no requirement to launch PAH Core or an independent PAH_Shared server. The package itself makes no external service requests or CDN dependencies. Local consumers may nevertheless have their own network behavior.
+
+## 7. Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Python cannot import `pah_shared` | Confirm the package is installed in the active environment |
+| Browser cannot load a module | Confirm the consumer serves the specific `.mjs` path and correct MIME type |
+| All-matching export is refused | Check whether the snapshot is a `server_page` rather than complete data |
+| Data changes do not persist | Confirm the owning module implements and authorizes `saveDraft` |
+| Interactive graph is unavailable | Confirm `interactive_graph_view.mjs` and its CSS are served together |
+| A consumer renders differently after an update | Check the installed PAH_Shared version and the consumer's contract/adapters |
+
+For installation, offline packaging, and local consumer update commands, see [INSTALL.md](INSTALL.md). For the short overview, see [README.md](README.md).
+
+## 8. Attribution
+
+Documentation prepared and authored by **Bryan Portillo**. The package's shared graph interface has a documented relationship to earlier pyPIQUE graph code; technical presentation components should not be treated as ownership claims over underlying scientific frameworks or third-party work.
+
+*PAH_Shared documentation | User and Consumer Manual*
