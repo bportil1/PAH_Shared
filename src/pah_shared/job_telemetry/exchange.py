@@ -1,0 +1,205 @@
+"""Opt-in, host-independent producer job snapshots.
+
+Only monitor records are shared; no module-private database or experiment files
+are read by PAH. This is not a command channel. Every writer uses a unique file.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from functools import wraps
+from contextvars import ContextVar
+import json
+import os
+from pathlib import Path
+from threading import RLock
+import time
+from uuid import uuid4
+
+from .process import observe_pid
+from .registry import JobRegistry
+
+_CURRENT_JOB: ContextVar[str | None] = ContextVar("pah_monitor_current_job", default=None)
+_MONITOR_DIRECTORY: ContextVar[str | None] = ContextVar("pah_monitor_directory", default=None)
+_SUPPORTED_OWNERS = frozenset({"pypique", "hsqa_dbn", "ml_lab", "code_analyzer",
+                               "tech_documents", "reference_manager", "research_search"})
+_WRITERS: dict[str, "PublishedJobRegistry"] = {}
+_WRITERS_LOCK = RLock()
+
+
+class PublishedJobRegistry(JobRegistry):
+    """A normal bounded JobRegistry with an atomic, low-frequency snapshot."""
+
+    def __init__(self, owner: str, directory: str | Path):
+        super().__init__(owner, max_jobs=160, max_output_lines=150, max_events=256)
+        self._directory = Path(directory).expanduser().resolve()
+        self._directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self._path = self._directory / f"{owner}-{os.getpid()}-{uuid4().hex[:12]}.json"
+        self._last_write = 0.0
+        self._write_snapshot()
+
+    def _write_snapshot(self):
+        # Called while JobRegistry holds its RLock. Never emit an event from here.
+        payload = {
+            "schema": "pah.job-monitor.snapshot", "version": 1,
+            "owner": self.owner, "writer_pid": os.getpid(),
+            "writer_start_id": observe_pid(os.getpid()).start_id,
+            "updated_epoch": time.time(),
+            "jobs": [item.snapshot.to_dict() for item in list(self._jobs.values())[-75:]],
+            "outputs": {key: [dict(line.to_dict(), text=str(line.to_dict().get("text", ""))[-480:])
+                              for line in list(value.output)[-30:]]
+                        for key, value in list(self._jobs.items())[-75:]},
+        }
+        tmp = self._path.with_suffix(".tmp")
+        try:
+            with tmp.open("w", encoding="utf-8") as stream:
+                os.chmod(tmp, 0o600)
+                json.dump(payload, stream, separators=(",", ":"), ensure_ascii=False)
+            os.replace(tmp, self._path)
+            self._last_write = time.monotonic()
+        except OSError:
+            # Monitoring is best effort and must not interrupt a scientific job.
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _event(self, job_id: str, event_type: str, detail: object = "") -> None:
+        super()._event(job_id, event_type, detail)
+        if event_type in {"started", "state", "cancel_requested"} or time.monotonic() - self._last_write >= 0.7:
+            self._write_snapshot()
+
+
+def monitor_root() -> str | None:
+    """Effective opt-in monitor location for trusted module worker handoff."""
+    return _MONITOR_DIRECTORY.get() or os.environ.get("PAH_JOB_MONITOR_DIR", "").strip() or None
+
+
+def publisher(owner: str) -> PublishedJobRegistry | None:
+    """Opt in only through an explicitly supplied PAH monitor directory."""
+    directory = (monitor_root() or "").strip()
+    if not directory or owner not in _SUPPORTED_OWNERS:
+        return None
+    key = f"{owner}:{os.getpid()}:{directory}"
+    with _WRITERS_LOCK:
+        if key not in _WRITERS:
+            try:
+                _WRITERS[key] = PublishedJobRegistry(owner, directory)
+            except OSError:
+                return None
+        return _WRITERS[key]
+
+
+def current_job() -> str | None:
+    return _CURRENT_JOB.get()
+
+
+def begin(owner: str, label: str, *, parent_id: str | None = None,
+          run_id: str | None = None, pid: int | None = None) -> str | None:
+    registry = publisher(owner)
+    if registry is None:
+        return None
+    try:
+        return registry.start("process" if pid else "logical", label,
+                              parent_id=parent_id or _CURRENT_JOB.get(), run_id=run_id,
+                              pid=pid)
+    except Exception:
+        return None
+
+
+def note(owner: str, job_id: str | None, message: object, *, stream: str = "event") -> None:
+    registry = publisher(owner)
+    if registry is not None and job_id:
+        try:
+            registry.output(job_id, message, stream=stream)
+        except (KeyError, ValueError, OSError):
+            pass
+
+
+def finish(owner: str, job_id: str | None, *, state: str = "succeeded",
+           reason: str | None = None, exit_code: int | None = None) -> None:
+    registry = publisher(owner)
+    if registry is not None and job_id:
+        try:
+            registry.transition(job_id, state, reason=reason, exit_code=exit_code)
+        except (KeyError, ValueError, OSError):
+            pass
+
+
+def request_cancellation(owner: str, job_id: str | None, *, reason: str | None = None) -> None:
+    """Producer-only request; this never stops a worker or confirms cancellation."""
+    registry = publisher(owner)
+    if registry is not None and job_id:
+        registry.request_cancellation(job_id, reason=reason)
+
+
+def heartbeat(owner: str, job_id: str | None, *, progress: float | None = None) -> None:
+    registry = publisher(owner)
+    if registry is not None and job_id:
+        try:
+            registry.heartbeat(job_id, progress=progress)
+        except (KeyError, ValueError, OSError):
+            pass
+
+
+@contextmanager
+def job_scope(owner: str, label: str, *, run_id: str | None = None):
+    job_id = begin(owner, label, run_id=run_id)
+    token = _CURRENT_JOB.set(job_id or _CURRENT_JOB.get())
+    try:
+        yield job_id
+    except BaseException as exc:
+        note(owner, job_id, f"{type(exc).__name__}: {exc}", stream="stderr")
+        finish(owner, job_id, state="timed_out" if isinstance(exc, TimeoutError) or
+               getattr(exc, "timed_out", False) else "failed", reason=type(exc).__name__)
+        raise
+    else:
+        finish(owner, job_id)
+    finally:
+        _CURRENT_JOB.reset(token)
+
+
+@contextmanager
+def monitor_directory(directory: str | Path):
+    """Scope in-process hosted UI requests to one selected PAH workspace.
+
+    No process-global environment mutation; simultaneous PAH workspaces do not
+    redirect each other's module events. This is for trusted local callers only.
+    """
+    token = _MONITOR_DIRECTORY.set(str(Path(directory).expanduser().resolve()))
+    try:
+        yield
+    finally:
+        _MONITOR_DIRECTORY.reset(token)
+
+
+def observed(owner: str, label: str):
+    """Optional, result-preserving instrumentation for synchronous public calls.
+
+    A domain module may import this decorator, but never depends on monitoring
+    to run. Only a fixed descriptive label is logged; not arguments or payloads.
+    """
+    def decorate(function):
+        @wraps(function)
+        def wrapper(*args, **kwargs):
+            with job_scope(owner, label) as job_id:
+                result = function(*args, **kwargs)
+                if job_id and getattr(result, "ok", True) is False:
+                    note(owner, job_id, "Operation returned an unsuccessful result", stream="event")
+                    finish(owner, job_id, state="failed", reason="Unsuccessful operation result")
+                return result
+        return wrapper
+    return decorate
+
+
+def subprocess_monitor_env(workspace: str | Path) -> dict[str, str]:
+    """Propagate an explicitly selected monitor without importing host source.
+
+    Managed launches may supply an instance-specific directory. Retain that
+    directory across child launches; standalone callers may opt in by passing
+    a project root. Never inject PAH or another environment into PYTHONPATH.
+    """
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("PYTHON") and key != "__PYVENV_LAUNCHER__"}
+    env["PAH_JOB_MONITOR_DIR"] = monitor_root() or str(
+        Path(workspace).expanduser().resolve() / ".pah" / "job_monitor")
+    return env
