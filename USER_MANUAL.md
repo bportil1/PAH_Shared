@@ -54,6 +54,52 @@ The interactive graph view adds a higher-level browser workbench around a valida
 
 The `static_asset(name)` Python helper exposes the explicitly allowlisted packaged presentation assets, including `interactive_graph_view.mjs` and `interactive_graph_view.css`. Serve the two interactive graph assets together; unknown names and paths are rejected. The package does not register a web route automatically.
 
+### 5.1 Optional interactive graph workbench (UI-12C)
+
+Existing `mountInteractiveGraph` consumers remain unchanged. New consumers can
+opt in to the shared toolbar using the same two assets and the same graph model:
+
+```js
+import { mountInteractiveGraphWorkbench } from './interactive_graph_view.mjs';
+const workbench = mountInteractiveGraphWorkbench(root, view, {
+  onSelect: selection => inspectOwnerRecord(selection),
+  onViewportChange: frame => showOwnerCoverage(frame),
+  onError: error => showOwnerError(error),
+  allowExport: true,
+  allowDetach: true,
+});
+// The underlying viewer retains its existing API.
+workbench.viewer.update(nextView, {preserveSelection: true});
+// On owner unmount, dispose the entire workbench, including any popup.
+workbench.destroy();
+```
+
+The workbench provides zoom, fit, overview, context, directed trace, previous/next
+page, fullscreen and new-window controls. The new window moves the same live
+workbench, not a second application instance; returning or closing it restores
+its camera, current page and selected ID to the original container. Owner
+inspectors remain in the original application unless separately integrated.
+It requires a browser permitting local popups and the graph CSS served at the
+same-origin sibling URL of the module. Fullscreen requires browser support and
+permission. Failures are reported rather than silently approximated. Keep the
+original mount container alive until `workbench.destroy()`.
+
+**Export scope:** `Export viewport SVG` captures the current camera and rendered
+frame, including resolved graph styling and explicit coverage/revision metadata.
+The camera can clip the frame. `Export supplied graph JSON` returns all supplied
+validated presentation records and overlays, irrespective of the current page.
+It does not fetch missing records or export the original scientific artifact.
+`viewer.snapshot()` provides a detached copy for owner-controlled operations;
+`exportInteractiveGraphSVG(viewer)` returns SVG text. Both toolbar export actions
+are local downloads following explicit user input. `allowExport` and `allowDetach`
+control exposure, not access authorization: the owner is responsible for the data
+it supplies to the browser and for applicable access/export policies.
+
+Large sources still use explicitly labelled frame budgets and page navigation;
+there is no total node/edge count cap or per-overlay metric-count cap. This is
+not yet a progressive/chunked all-source renderer. PNG, complete-graph graphical
+export, and owner-specific detached inspectors require further parity work.
+
 ## 6. Integrating with existing applications
 
 1. Install PAH_Shared in the **consumer application's own environment**.

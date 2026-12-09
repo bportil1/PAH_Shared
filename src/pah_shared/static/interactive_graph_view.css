@@ -12,3 +12,17 @@
 .pah-interactive-graph [role="button"]:focus-visible .pah-ig-edge-line { stroke:var(--pah-ig-selection,#168ccb); stroke-width:4; }
 .pah-interactive-graph [data-overlay-status="measured"] .pah-ig-node-bg { stroke-dasharray:0; }
 .pah-interactive-graph [data-overlay-status="insufficient_support"] .pah-ig-node-bg { stroke-dasharray:5 4; }
+
+/* UI-12C: optional common workbench; bare graph consumers are unchanged. */
+.pah-ig-workbench { display:flex; flex-direction:column; gap:8px; min-width:0; padding:8px; box-sizing:border-box; color:var(--pah-ig-text,#193657); background:var(--pah-ig-bg,#f5f8fc); font:13px system-ui,sans-serif; }
+.pah-ig-toolbar { display:flex; flex-wrap:wrap; gap:6px; }
+.pah-ig-toolbar button { padding:5px 9px; color:inherit; background:var(--pah-ig-node-bg,#fff); border:1px solid var(--pah-ig-border,#91a7bf); border-radius:5px; font:inherit; cursor:pointer; }
+.pah-ig-toolbar button:disabled { opacity:.5; cursor:default; }
+.pah-ig-toolbar button[aria-pressed="true"] { outline:2px solid var(--pah-ig-selection,#168ccb); }
+.pah-ig-toolbar button:focus-visible { outline:2px solid var(--pah-ig-selection,#168ccb); outline-offset:2px; }
+.pah-ig-status { overflow-wrap:anywhere; }
+.pah-ig-stage { min-width:0; min-height:0; }
+.pah-ig-workbench:fullscreen, .pah-ig-detached-body > .pah-ig-workbench { height:100%; width:100%; }
+.pah-ig-workbench:fullscreen .pah-ig-stage, .pah-ig-detached-body .pah-ig-stage { flex:1; }
+.pah-ig-workbench:fullscreen svg, .pah-ig-detached-body .pah-ig-stage svg { width:100%; height:100%; box-sizing:border-box; min-height:0; }
+.pah-ig-detached-body { margin:0; height:100vh; }

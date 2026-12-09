@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   InteractiveGraphContractError,validateInteractiveGraphView,interactiveGraphLayout,
-  interactiveGraphTrace,interactiveLayerOverview,interactiveGraphRows,mountInteractiveGraph
+  interactiveGraphTrace,interactiveLayerOverview,interactiveGraphRows,mountInteractiveGraph,mountInteractiveGraphWorkbench
 } from '../src/pah_shared/static/interactive_graph_view.mjs';
 
 function example() {
@@ -242,4 +242,53 @@ test('direct selection reveals late dense edges without discarding identities',(
   assert.ok(byEdge(root,'dense-2999'));
   assert.equal(viewer.coverage.scope,'page');
   assert.ok(viewer.coverage.edge_page_index>=1);
+});
+
+test('snapshot retains every supplied record and overlay without exposing mutable state',()=>{
+  const m=example();m.overlays.nodes.child.metrics=Array.from({length:40},(_,i)=>({name:`metric ${i}`,value:i,status:'measured'}));
+  const {viewer}=mount(m);viewer.overview();const snapshot=viewer.snapshot();
+  assert.equal(snapshot.nodes.length,3);assert.equal(snapshot.edges.length,2);
+  assert.equal(snapshot.overlays.nodes.child.metrics.length,40);
+  snapshot.nodes[0].id='mutated';assert.equal(viewer.snapshot().nodes[0].id,'root');
+  assert.equal(snapshot.display.coverage.scope,'exhaustive');
+  viewer.update(mutate(x=>{x.source_revision='sha256:next';}));
+  assert.equal(viewer.snapshot().source_revision,'sha256:next');viewer.destroy();
+  assert.throws(()=>viewer.snapshot(),InteractiveGraphContractError);
+});
+test('node selection works for edge-dense graphs with few nodes',()=>{
+  const m=example();m.edges=Array.from({length:1000},(_,i)=>({id:`e${i}`,source:'root',target:'child',directed:true}));
+  m.display.coverage.total_edges=m.edges.length;
+  const {root,viewer}=mount(m);assert.equal(viewer.coverage.scope,'collapsed');
+  assert.equal(viewer.select('node','child'),true);assert.ok(byNode(root,'child'));assert.equal(viewer.coverage.scope,'page');
+});
+test('edge selection works for node-large graphs with few edges',()=>{
+  const m=example();for(let i=0;i<500;i++)m.nodes.push({id:`node-${i}`,group:'1'});
+  m.display.coverage.total_nodes=m.nodes.length;
+  const {root,viewer}=mount(m);assert.equal(viewer.coverage.scope,'collapsed');
+  assert.equal(viewer.select('edge','association'),true);assert.ok(byEdge(root,'association'));assert.equal(viewer.coverage.scope,'page');
+});
+
+
+test('opt-in workbench exposes controls and retains owner callback and bare viewer lifecycle',()=>{
+  const listeners=new Map();
+  const browser={addEventListener(){},removeEventListener(){},location:{origin:'http://127.0.0.1'}};
+  const document={defaultView:browser,fullscreenEnabled:false,
+    createElement(name){const item=new FakeElement(name,this);
+      item.append=(...children)=>children.forEach(child=>item.appendChild(child));
+      item.remove=()=>{if(item.parent)item.parent.children=item.parent.children.filter(child=>child!==item);};
+      return item;},
+    createElementNS(_ns,name){return new FakeElement(name,this);},
+    addEventListener(name,fn){listeners.set(name,fn);},removeEventListener(name){listeners.delete(name);}};
+  const root=document.createElement('div'),frames=[],events=[];
+  const workbench=mountInteractiveGraphWorkbench(root,example(),{allowExport:false,allowDetach:false,
+    onSelect:e=>events.push(e),onViewportChange:e=>frames.push(e)});
+  const button=label=>gather(root,item=>item.name==='button' && item.textContent===label)[0];
+  assert.equal(frames.length,1);assert.ok(button('Fullscreen').disabled);
+  assert.equal(button('Open new window'),undefined);assert.equal(button('Export viewport SVG'),undefined);
+  assert.ok(button('Previous page').disabled);assert.ok(button('Next page').disabled);
+  const zoom=workbench.viewer.camera.zoom;button('Zoom out').fire('click');assert.ok(workbench.viewer.camera.zoom<zoom);
+  workbench.viewer.select('node','child');assert.equal(events[0].id,'child');assert.equal(button('Trace sources').disabled,false);
+  button('Trace sources').fire('click');assert.equal(button('Trace sources').getAttribute('aria-pressed'),'true');
+  button('Overview').fire('click');assert.ok(button('Trace sources').disabled);
+  workbench.destroy();assert.equal(root.children.length,0);assert.equal(listeners.size,0);
 });

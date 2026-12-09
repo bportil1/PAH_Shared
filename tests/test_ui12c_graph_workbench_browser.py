@@ -1,0 +1,116 @@
+"""Optional local Chromium acceptance. No external downloads or browser install."""
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import shutil
+import threading
+import xml.etree.ElementTree as ET
+
+import pytest
+
+
+@pytest.fixture
+def local_browser(tmp_path):
+    playwright = pytest.importorskip('playwright.sync_api')
+    executable = shutil.which('chromium') or shutil.which('chromium-browser')
+    if not executable:
+        pytest.skip('Installed Chromium required; no downloads attempted')
+    static = Path(__file__).resolve().parents[1] / 'src/pah_shared/static'
+    for name in ('interactive_graph_view.mjs', 'interactive_graph_view.css'):
+        shutil.copyfile(static / name, tmp_path / name)
+    (tmp_path / 'index.html').write_text('''<!doctype html><meta charset="utf-8">
+<link rel="stylesheet" href="./interactive_graph_view.css"><div id="root"></div>
+<script type="module">
+import {mountInteractiveGraphWorkbench,exportInteractiveGraphSVG} from './interactive_graph_view.mjs';
+const input={schema:'pah-shared.graph-view@1',view_id:'browser-test',source_revision:'rev1',graph_role:'test',title:'<script>unsafe</script>',
+nodes:Array.from({length:510},(_,i)=>({id:`n${i}`,group:'group',label:`Node ${i}`})),edges:[{id:'edge',source:'n0',target:'n1',directed:true}],
+display:{layout:'layers',coverage:{scope:'exhaustive',total_nodes:510,total_edges:1}}};
+window.input=input;window.selections=[];window.errors=[];window.frames=[];
+window.exportSVG=()=>exportInteractiveGraphSVG(window.workbench.viewer);
+window.mount=(opts={})=>window.workbench=mountInteractiveGraphWorkbench(document.querySelector('#root'),input,{onSelect:e=>selections.push(e),onViewportChange:e=>frames.push(e),onError:e=>errors.push(e.message),...opts});
+window.mount();</script>''', encoding='utf-8')
+    server = ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory=str(tmp_path)))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    origin = f'http://127.0.0.1:{server.server_port}'
+    try:
+        with playwright.sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=executable, headless=True, args=['--no-sandbox','--disable-background-networking'])
+            try:
+                context = browser.new_context(accept_downloads=True)
+                context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(origin + '/') else route.abort())
+                page = context.new_page()
+                page.goto(origin + '/index.html')
+                page.wait_for_function('!!window.workbench')
+                yield page
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_controls_and_explicit_export_scopes(local_browser):
+    page = local_browser
+    assert 'collapsed' in page.locator('.pah-ig-status').inner_text()
+    page.evaluate("workbench.viewer.select('node','n509',{recenter:true})")
+    assert page.locator('[data-node-id="n509"]').count() == 1
+    assert page.get_by_role('button', name='Previous page').is_enabled()
+    assert 'page 43/43' in page.locator('.pah-ig-status').inner_text()
+    old_zoom = page.evaluate('workbench.viewer.camera.zoom')
+    page.get_by_role('button', name='Zoom in').click()
+    assert page.evaluate('workbench.viewer.camera.zoom') > old_zoom
+    page.get_by_role('button', name='Previous page').click()
+    assert 'page 42/43' in page.locator('.pah-ig-status').inner_text()
+    # XML must parse, scope must be honest, owner text must never become markup.
+    svg = ET.fromstring(page.evaluate('exportSVG()'))
+    ns = {'s': 'http://www.w3.org/2000/svg'}
+    desc = json.loads(svg.find('s:desc', ns).text)
+    assert desc['export_scope'] == 'current_viewport'
+    assert desc['coverage']['scope'] == 'page'
+    assert desc['coverage']['total_nodes'] == 510
+    assert not svg.findall('.//s:script', ns)
+    assert 'Viewport' in svg.find('s:text', ns).text
+    with page.expect_download() as info:
+        page.get_by_role('button', name='Export supplied graph JSON').click()
+    exported = json.loads(Path(info.value.path()).read_text())
+    assert len(exported['nodes']) == 510
+    assert exported['display']['coverage']['scope'] == 'exhaustive'
+    with page.expect_download() as info:
+        page.get_by_role('button', name='Export viewport SVG').click()
+    assert ET.parse(info.value.path()).getroot().tag.endswith('svg')
+    page.get_by_role('button', name='Fullscreen', exact=True).click()
+    page.wait_for_function('document.fullscreenElement===workbench.shell')
+    assert page.get_by_role('button', name='Open new window').is_disabled()
+    page.get_by_role('button', name='Exit fullscreen').click()
+    page.wait_for_function('!document.fullscreenElement')
+
+
+def test_detached_same_live_view_and_restore(local_browser):
+    page = local_browser
+    page.evaluate("workbench.viewer.select('node','n509',{recenter:true})")
+    camera = page.evaluate('workbench.viewer.camera')
+    with page.expect_popup() as info:
+        page.get_by_role('button', name='Open new window').click()
+    popup = info.value
+    popup.get_by_role('button', name='Return to page').wait_for()
+    assert popup.locator('[data-node-id="n509"]').count() == 1
+    assert page.evaluate('workbench.viewer.camera') == camera
+    assert page.locator('#root > section').count() == 0
+    popup.get_by_role('button', name='Zoom in').click()
+    assert page.evaluate('workbench.viewer.camera.zoom') > camera['zoom']
+    popup.get_by_role('button', name='Return to page').click()
+    page.locator('#root > section').wait_for()
+    assert page.evaluate('workbench.viewer.selection.id') == 'n509'
+    with page.expect_popup() as info:
+        page.get_by_role('button', name='Open new window').click()
+    popup = info.value
+    popup.close()
+    page.locator('#root > section').wait_for()
+    page.evaluate('workbench.destroy(); mount({allowExport:false,allowDetach:false})')
+    assert page.get_by_role('button', name='Open new window').count() == 0
+    assert page.get_by_role('button', name='Export viewport SVG').count() == 0
+    page.evaluate('workbench.destroy()')
+    assert page.locator('#root > section').count() == 0

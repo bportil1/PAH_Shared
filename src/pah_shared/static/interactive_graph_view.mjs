@@ -26,7 +26,7 @@ const number = value => typeof value === 'number' && Number.isFinite(value);
 // Rendering budgets bound *one DOM frame*, never the size of the source graph.
 // Validated source graphs retain all nodes/edges in memory; large sources use
 // faithful, explicitly labelled overview and paged drill-down presentations.
-const limits = Object.freeze({renderNodes:450,renderEdges:850,overviewGroups:72,metrics:16});
+const limits = Object.freeze({renderNodes:450,renderEdges:850,overviewGroups:72});
 const SVG_NS = 'http://www.w3.org/2000/svg';
 function el(doc,name,attrs={},text=null) {
   const item = doc.createElementNS(SVG_NS,name);
@@ -93,7 +93,7 @@ export function validateInteractiveGraphView(input) {
     const validated=Object.create(null);
     for(const [id,entry] of Object.entries(values??{})) {
       if(!known.has(id)) fail(`Unknown ${prefix} overlay ID ${id}`);
-      if(!record(entry) || !Array.isArray(entry.metrics) || entry.metrics.length>limits.metrics) fail(`Invalid overlay ${prefix} ${id}`);
+      if(!record(entry) || !Array.isArray(entry.metrics)) fail(`Invalid overlay ${prefix} ${id}`);
       const status=string(entry.status ?? 'unavailable',`overlay status ${id}`,48);
       if(!['measured','pending','unavailable','insufficient_support'].includes(status)) fail(`Invalid overlay status ${id}`);
       validated[id]={status,metrics:entry.metrics.map((m,index)=>{
@@ -372,13 +372,13 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
     manualOverview=false;focusOnly=false;
     // Direct selection from the linked-record navigator must expose a real node
     // even when the automatic overview is active. Never treat a summary as it.
-    if(kind==='node' && model.nodes.length>limits.renderNodes) {
+    if(kind==='node' && (model.nodes.length>limits.renderNodes || model.edges.length>limits.renderEdges)) {
       const node=model.nodes.find(n=>n.id===id);
       groupFocus=node.group;
       const groupNodes=model.nodes.filter(n=>n.group===groupFocus);
       groupPage=Math.floor(groupNodes.findIndex(n=>n.id===id)/PAGE_SIZE);
       edgePage=0;
-    } else if (kind==='edge' && model.edges.length>limits.renderEdges) {
+    } else if (kind==='edge' && (model.nodes.length>limits.renderNodes || model.edges.length>limits.renderEdges)) {
       const edge=model.edges.find(e=>e.id===id);
       const node=model.nodes.find(n=>n.id===edge.source);
       groupFocus=node?.group??null;
@@ -412,7 +412,13 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
     onSelect({view_id:model.view_id,source_revision:model.source_revision,graph_role:model.graph_role,kind,id});
     return true;
   }
-  const svgPoint=event=>{const rect=svg.getBoundingClientRect?.()??{left:0,top:0,width,height};
+  const svgPoint=event=>{
+    // Fullscreen/detached stages may letterbox the fixed viewBox. Use the
+    // real SVG transform rather than stretching coordinates to the CSS box.
+    const matrix=svg.getScreenCTM?.();
+    if(matrix && svg.createSVGPoint){const p=svg.createSVGPoint();p.x=event.clientX;p.y=event.clientY;
+      const at=p.matrixTransform(matrix.inverse());if(number(at.x)&&number(at.y))return {x:at.x,y:at.y};}
+    const rect=svg.getBoundingClientRect?.()??{left:0,top:0,width,height};
     return {x:(event.clientX-rect.left)*width/Math.max(1,rect.width),y:(event.clientY-rect.top)*height/Math.max(1,rect.height)};};
   svg.addEventListener('wheel',event=>{event.preventDefault?.();const at=svgPoint(event);zoom(event.deltaY<0?1.18:1/1.18,at.x,at.y);},{passive:false});
   svg.addEventListener('pointerdown',event=>{if(event.button!==0 || event.target?.closest?.('.pah-ig-node, .pah-ig-edge'))return;
@@ -430,6 +436,9 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
   return {
     get svg(){return svg;},get selection(){return selected?{...selected}:null;},
     get coverage(){return copy(lastCoverage);},get camera(){return {...camera};},
+    // All supplied validated records, not just the rendered frame or unseen owner data.
+    get identity(){if(destroyed)fail('Viewer destroyed');return {view_id:model.view_id,source_revision:model.source_revision,graph_role:model.graph_role,title:model.title};},
+    snapshot(){if(destroyed)fail('Viewer destroyed');return copy(model);},
     select,fit,zoom,
     overview(){manualOverview=true;groupFocus=null;selected=null;focusOnly=false;overviewPage=0;edgePage=0;fit();},
     context(){manualOverview=false;groupFocus=null;focusOnly=false;overviewPage=0;edgePage=0;fit();},
@@ -470,4 +479,142 @@ export function interactiveGraphRows(input) {
   return {nodes:model.nodes.map(n=>({id:n.id,label:n.label,kind:n.kind,group:n.group,overlay_status:model.overlays.nodes[n.id]?.status??'unavailable',metrics:copy(model.overlays.nodes[n.id]?.metrics??[])})),
     edges:model.edges.map(e=>({id:e.id,source:e.source,target:e.target,directed:e.directed,kind:e.kind,overlay_status:model.overlays.edges[e.id]?.status??'unavailable',metrics:copy(model.overlays.edges[e.id]?.metrics??[])})),
     view_id:model.view_id,source_revision:model.source_revision};
+}
+
+/** Export only the current SVG viewport, with its actual presentation coverage.
+ * The validated snapshot is a separate export; no owner data is fetched here.
+ */
+export function exportInteractiveGraphSVG(viewer) {
+  const svg=viewer.svg, doc=svg.ownerDocument, win=doc.defaultView;
+  const snapshot=viewer.identity, coverage=viewer.coverage;
+  const [, , width,height]=svg.getAttribute('viewBox').split(/\s+/).map(Number);
+  const outer=el(doc,'svg',{viewBox:`0 0 ${width} ${height+48}`,width,height:height+48});
+  outer.appendChild(el(doc,'title',{},snapshot.title||'Graph viewport'));
+  outer.appendChild(el(doc,'desc',{},JSON.stringify({view_id:snapshot.view_id,source_revision:snapshot.source_revision,
+    graph_role:snapshot.graph_role,coverage,camera:viewer.camera,selection:viewer.selection,
+    export_scope:'current_viewport'})));
+  const clone=svg.cloneNode(true);
+  const originals=[svg,...svg.querySelectorAll('*')], copies=[clone,...clone.querySelectorAll('*')];
+  // Resolve the live viewer's CSS (including owner theme variables) into a
+  // fixed set of SVG presentation properties; no stylesheet URLs or scripts.
+  const properties=['fill','fill-opacity','stroke','stroke-width','stroke-opacity','stroke-dasharray',
+    'stroke-linecap','stroke-linejoin','opacity','font-family','font-size','font-weight','font-style','text-anchor'];
+  originals.forEach((item,i)=>{
+    const computed=win.getComputedStyle(item);
+    for(const key of properties){const value=computed.getPropertyValue(key);
+      if(value && !/url\s*\(/i.test(value))copies[i].style.setProperty(key,value);}
+    copies[i].removeAttribute('tabindex');
+  });
+  clone.setAttribute('width',width);clone.setAttribute('height',height);
+  clone.setAttribute('overflow','hidden');
+  const bg=win.getComputedStyle(svg).backgroundColor;
+  outer.appendChild(el(doc,'rect',{width,height:height+48,fill:'#ffffff'}));
+  if(bg)outer.appendChild(el(doc,'rect',{width,height,fill:bg}));
+  outer.appendChild(clone);
+  outer.appendChild(el(doc,'text',{x:10,y:height+18,fill:'#193657','font-size':12,'font-family':'system-ui,sans-serif'},
+    `Viewport · ${coverage.scope} · frame: ${coverage.rendered_nodes}/${coverage.total_nodes} nodes; ${coverage.rendered_edges}/${coverage.total_edges} edges`));
+  outer.appendChild(el(doc,'text',{x:10,y:height+36,fill:'#193657','font-size':11,'font-family':'system-ui,sans-serif'},
+    'Current camera may clip the frame. See SVG description for revision, selection and coverage.'));
+  return new win.XMLSerializer().serializeToString(outer);
+}
+
+/** Opt-in workbench. The old bare viewer API and DOM remain unchanged.
+ * Move the SAME live workbench into a local blank popup, preserving callbacks,
+ * camera, current page and selection. No new scientific application is launched.
+ */
+export function mountInteractiveGraphWorkbench(container,input,{
+  allowExport=true,allowDetach=true,onError=()=>{},...options
+}={}) {
+  const doc=container?.ownerDocument, win=doc?.defaultView;
+  if(!doc?.createElement || !win || typeof container.replaceChildren!=='function' || typeof onError!=='function')fail('Browser workbench requires a document and error callback');
+  if((options.onSelect!==undefined && typeof options.onSelect!=='function') ||
+    (options.onViewportChange!==undefined && typeof options.onViewportChange!=='function'))fail('Event callbacks must be functions');
+  const make=(name,text)=>{const element=doc.createElement(name);if(text!==undefined)element.textContent=text;return element;};
+  const shell=make('section');shell.className='pah-ig-workbench';
+  const toolbar=make('div');toolbar.className='pah-ig-toolbar';toolbar.setAttribute('role','group');toolbar.setAttribute('aria-label','Graph controls');
+  const status=make('div');status.className='pah-ig-status';status.setAttribute('role','status');
+  const graph=make('div');graph.className='pah-ig-stage';
+  shell.append(toolbar,status,graph);
+  let popup=null,closed=false,viewer,fullscreenButton,detachButton,previousButton,nextButton,traceButton;
+  let lastFrame=null,errorText='';
+  const report=error=>{errorText=error instanceof Error?error.message:String(error);refresh();onError(error);};
+  function refresh(){
+    if(!viewer || closed)return;
+    const c=viewer.coverage, owner=shell.ownerDocument;
+    const page=c.page_count?` · page ${c.page_index+1}/${c.page_count}`:'';
+    const edges=c.edge_page_count>1?` · edge page ${c.edge_page_index+1}/${c.edge_page_count}`:'';
+    status.textContent=`${viewer.viewDescription} · ${c.scope} · frame ${c.rendered_nodes}/${c.total_nodes} nodes, ${c.rendered_edges}/${c.total_edges} edges${page}${edges} · ${Math.round(viewer.camera.zoom*100)}%${errorText?' · '+errorText:''}`;
+    previousButton.disabled=!(c.page_index>0 || c.edge_page_index>0);
+    nextButton.disabled=!((c.page_index??0)+1<(c.page_count??1)||(c.edge_page_index??0)+1<(c.edge_page_count??1));
+    traceButton.disabled=viewer.selection?.kind!=='node';traceButton.setAttribute('aria-pressed',String(viewer.focusOnly));
+    fullscreenButton.textContent=owner.fullscreenElement===shell?'Exit fullscreen':'Fullscreen';
+    fullscreenButton.disabled=owner.fullscreenElement!==shell && (!owner.fullscreenEnabled || !shell.requestFullscreen);
+    if(detachButton){detachButton.textContent=popup?'Return to page':'Open new window';detachButton.disabled=Boolean(owner.fullscreenElement);}
+  }
+  function action(label,fn){const button=make('button',label);button.type='button';
+    button.addEventListener('click',()=>{errorText='';try{const result=fn();if(result?.then)result.then(refresh,report);else refresh();}catch(error){report(error);}});
+    toolbar.appendChild(button);return button;}
+  action('Zoom in',()=>viewer.zoom(1.2));action('Zoom out',()=>viewer.zoom(1/1.2));action('Fit',()=>viewer.fit());
+  action('Overview',()=>viewer.overview());action('Context',()=>viewer.context());
+  traceButton=action('Trace sources',()=>viewer.focusSources(!viewer.focusOnly));
+  previousButton=action('Previous page',()=>viewer.previousPage());nextButton=action('Next page',()=>viewer.nextPage());
+  fullscreenButton=action('Fullscreen',()=>{const owner=shell.ownerDocument;
+    return owner.fullscreenElement===shell?owner.exitFullscreen():shell.requestFullscreen();});
+  function restore({close=true}={}){
+    if(!popup)return;
+    const old=popup;popup=null;
+    try{old.document.removeEventListener('fullscreenchange',refresh);old.removeEventListener('pagehide',onPopupHide);}catch{/* window may have navigated */}
+    if(!closed){container.appendChild(shell);refresh();detachButton?.focus();}
+    if(close&&!old.closed)old.close();
+  }
+  function onPopupHide(){restore({close:false});}
+  function onOpenerFocus(){if(popup?.closed)restore({close:false});}
+  function detach(){
+    if(closed || !allowDetach)return false;
+    if(shell.ownerDocument.fullscreenElement)fail('Exit fullscreen before moving the viewer');
+    if(popup){restore();return true;}
+    const css=new URL('./interactive_graph_view.css',import.meta.url);
+    if(css.origin!==win.location.origin || !['http:','https:'].includes(css.protocol))fail('Detached viewer requires a locally served same-origin stylesheet');
+    const opened=win.open('','_blank','popup,width=1100,height=800');
+    if(!opened)fail('New window blocked by browser');
+    popup=opened;
+    try{
+      const target=opened.document;target.title='Graph viewer';
+      const link=target.createElement('link');link.rel='stylesheet';link.href=css.href;
+      link.addEventListener('error',()=>{if(popup===opened){restore();report(new Error('Detached graph stylesheet failed to load'));}});
+      target.head.appendChild(link);
+      target.body.classList.add('pah-ig-detached-body');
+      // Preserve explicit graph theme variables across document boundaries.
+      const computed=win.getComputedStyle(shell);
+      for(const key of ['bg','border','node-bg','text','link','selection']){
+        const name=`--pah-ig-${key}`,value=computed.getPropertyValue(name);if(value)target.body.style.setProperty(name,value);
+      }
+      target.body.appendChild(shell);
+      target.addEventListener('fullscreenchange',refresh);opened.addEventListener('pagehide',onPopupHide);
+      refresh();opened.focus();return true;
+    }catch(error){restore();throw error;}
+  }
+  if(allowDetach)detachButton=action('Open new window',detach);
+  function download(content,type,name){
+    const owner=shell.ownerDocument, browser=owner.defaultView;
+    const url=browser.URL.createObjectURL(new browser.Blob([content],{type}));
+    const link=owner.createElement('a');link.href=url;link.download=name;
+    owner.body.appendChild(link);try{link.click();}finally{link.remove();browser.setTimeout(()=>browser.URL.revokeObjectURL(url),1000);}
+  }
+  if(allowExport){
+    action('Export viewport SVG',()=>download(exportInteractiveGraphSVG(viewer),'image/svg+xml','graph-viewport.svg'));
+    action('Export supplied graph JSON',()=>download(JSON.stringify(viewer.snapshot(),null,2),'application/json','graph-supplied-view.json'));
+  }
+  const {onViewportChange=()=>{},onSelect=()=>{},...mountOptions}=options;
+  // Validate and mount before replacing existing consumer content.
+  viewer=mountInteractiveGraph(graph,input,{...mountOptions,document:doc,onViewportChange:frame=>{
+    lastFrame=frame;if(viewer){refresh();onViewportChange(frame);}
+  },onSelect:event=>{refresh();onSelect(event);}});
+  container.replaceChildren(shell);
+  doc.addEventListener('fullscreenchange',refresh);
+  const destroy=()=>{if(closed)return;closed=true;restore();doc.removeEventListener('fullscreenchange',refresh);
+    win.removeEventListener('pagehide',destroy);win.removeEventListener('focus',onOpenerFocus);viewer.destroy();shell.remove();};
+  win.addEventListener('pagehide',destroy);win.addEventListener('focus',onOpenerFocus);
+  refresh();if(lastFrame)onViewportChange(lastFrame);
+  return {viewer,shell,detach,restore,destroy};
 }
