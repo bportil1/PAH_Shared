@@ -52,7 +52,7 @@ Use `parseMatrixTSV` and `formatMatrixTSV` for tab-separated clipboard data. The
 
 The interactive graph view adds a higher-level browser workbench around a validated graph. It remains neutral to the graph's original meaning: MI values, AST dependencies, and XML path relationships are not interchangeable measures. The owning module must supply the correct labels, edges, meanings, and units.
 
-The `static_asset(name)` Python helper exposes an explicit subset of packaged assets; obtain additional bundled assets using `importlib.resources.files("pah_shared").joinpath("static", name)` where appropriate. The package does not register a web route automatically.
+The `static_asset(name)` Python helper exposes the explicitly allowlisted packaged presentation assets, including `interactive_graph_view.mjs` and `interactive_graph_view.css`. Serve the two interactive graph assets together; unknown names and paths are rejected. The package does not register a web route automatically.
 
 ## 6. Integrating with existing applications
 
