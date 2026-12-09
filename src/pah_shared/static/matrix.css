@@ -34,3 +34,9 @@
 .matrix-inspector-details dt { color:var(--muted,#656565); }
 .matrix-inspector-details dd { margin:0; overflow-wrap:anywhere; }
 .matrix-inspector-preview { font-size:12px; }
+
+/* Opt-in working matrix: owner-backed previews and explicit extraction. */
+.matrix-working-tools { display: grid; gap: .5rem; margin-block: .75rem; }
+.matrix-working-tools label { display: inline-flex; align-items: center; gap: .4rem; margin: .25rem; flex-wrap: wrap; }
+.matrix-working-tools [hidden] { display: none !important; }
+.matrix-working-tools button { justify-self: start; }

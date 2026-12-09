@@ -28,8 +28,12 @@ export function formatMatrixTSV(values) {
   }
 
 /** One reusable editable, paged matrix grid. The caller owns reading and writing. */
-export function mountMatrixEditor(root, {loadPage, saveDraft, onSaved, validateCell, columnInspector} = {}) {
+export function mountMatrixEditor(root, {loadPage, saveDraft, onSaved, validateCell, columnInspector, workingMatrix} = {}) {
   if (!root || typeof root.replaceChildren !== 'function') throw new TypeError('Matrix root must be an element');
+  if (workingMatrix) {
+    if (typeof workingMatrix.mount !== 'function') throw new TypeError('workingMatrix.mount must be a function');
+    return workingMatrix.mount(root, workingMatrix.options);
+  }
   if (typeof loadPage !== 'function' || typeof saveDraft !== 'function') throw new TypeError('loadPage and saveDraft callbacks are required');
   root.classList.add('ps-matrix-workspace');
   // Shared toolbar/grid controls: consumers do not duplicate matrix rendering.

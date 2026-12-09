@@ -8,7 +8,7 @@ from pah_shared import static_asset
 
 @pytest.mark.parametrize("name", [
     "table.css", "table_view.mjs", "table_component.mjs", "table_exports.mjs",
-    "matrix.css", "matrix_editor.mjs", "matrix_inspector.mjs", "readonly_matrix.css", "plot_adapter.mjs",
+    "matrix.css", "matrix_editor.mjs", "matrix_inspector.mjs", "matrix_workbench.mjs", "readonly_matrix.css", "plot_adapter.mjs",
     "graph_adapter.mjs", "hierarchy_adapter.mjs",
     "interactive_graph_view.mjs", "interactive_graph_view.css",
 ])

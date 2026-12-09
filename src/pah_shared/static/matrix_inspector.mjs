@@ -66,9 +66,14 @@ export function createMatrixColumnSelection(payload) {
 }
 
 /** Shared, opt-in DOM inspector. No file I/O; owner receives an explicit proposal. */
-export function mountMatrixColumnInspector(root, payload, {onApply}={}) {
+export function mountMatrixColumnInspector(root, payload, {onApply, initialLayout}={}) {
   if (!root || typeof root.replaceChildren!=='function') throw TypeError('Inspector root must be an element');
   const model=createMatrixColumnSelection(payload), p=model.profile(), doc=root.ownerDocument;
+  if(initialLayout) {
+    model.setOrder(initialLayout.order);
+    model.select(model.order(),false);
+    model.select(initialLayout.selected);
+  }
   const enabled=p.capabilities.select, byId=new Map(p.columns.map(c=>[c.column_id,c]));
   let group=null, inspected=p.columns[0].column_id;
   const el=(tag,text='',cls='')=>{const e=doc.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e;};
