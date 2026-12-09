@@ -160,3 +160,69 @@ def test_supplied_svg_cancellation_and_export_policy(local_browser):
     page.evaluate('workbench.destroy(); mount({allowExport:false,allowDetach:false})')
     for label in ('Export supplied graph SVG', 'Export viewport PNG', 'Cancel export'):
         assert page.get_by_role('button', name=label).count() == 0
+
+
+def test_progressive_viewport_live_coverage_selection_and_partial_export(local_browser):
+    page = local_browser
+    # Keep the scheduling deterministic while exercising actual SVG DOM and
+    # serialization. A manually stepped requestAnimationFrame simulates an
+    # in-flight progressive frame without depending on wall-clock timing.
+    page.evaluate('''()=>{
+      workbench.destroy();
+      window.nativeGraphRAF=window.requestAnimationFrame;window.nativeGraphCancelRAF=window.cancelAnimationFrame;
+      window.pendingGraphFrames=new Map();let id=0;
+      window.requestAnimationFrame=fn=>{pendingGraphFrames.set(++id,fn);return id;};
+      window.cancelAnimationFrame=id=>pendingGraphFrames.delete(id);
+      window.advanceGraphFrame=()=>{const callbacks=[...pendingGraphFrames.values()];pendingGraphFrames.clear();callbacks.forEach(fn=>fn());};
+      mount({renderMode:'viewport',renderBatchSize:50,viewportOverscan:0});
+    }''')
+    assert page.locator('.pah-interactive-graph').get_attribute('aria-busy') == 'true'
+    assert 'Rendering 0/511' in page.locator('.pah-ig-status').inner_text()
+    page.evaluate('advanceGraphFrame()')
+    assert page.locator('[data-node-id]').count() == 50
+    svg = ET.fromstring(page.evaluate('exportSVG()'))
+    ns = {'s': 'http://www.w3.org/2000/svg'}
+    desc = json.loads(svg.find('s:desc', ns).text)
+    assert desc['coverage']['rendering'] is True
+    assert desc['coverage']['rendered_nodes'] == 50
+    assert desc['coverage']['target_nodes'] == 510
+    assert desc['coverage']['source_scope'] == 'exhaustive'
+    assert len(svg.findall('.//s:g[@data-node-id]', ns)) == 50
+    assert 'incomplete' in ''.join(svg.itertext())
+    page.evaluate('while(pendingGraphFrames.size)advanceGraphFrame()')
+    assert page.locator('[data-node-id]').count() == 510
+    assert page.locator('.pah-interactive-graph').get_attribute('aria-busy') == 'false'
+    assert 'Ready 511/511' in page.locator('.pah-ig-status').inner_text()
+    page.evaluate("workbench.viewer.zoom(200);workbench.viewer.select('node','n509');while(pendingGraphFrames.size)advanceGraphFrame()")
+    assert page.locator('[data-node-id="n509"]').count() == 1
+    assert page.locator('[data-node-id]').count() < 510
+    assert page.locator('[data-node-id="n509"]').get_attribute('class').endswith('is-selected')
+    assert page.evaluate('workbench.viewer.snapshot().nodes.length') == 510
+    page.evaluate('window.requestAnimationFrame=nativeGraphRAF;window.cancelAnimationFrame=nativeGraphCancelRAF')
+    page.get_by_role('button', name='Progressive viewport').click()
+    assert page.evaluate('workbench.viewer.renderMode') == 'paged'
+    assert page.evaluate('workbench.viewer.selection.id') == 'n509'
+    assert page.locator('[data-node-id="n509"]').count() == 1
+    assert page.evaluate('pendingGraphFrames.size') == 0
+
+
+def test_progressive_native_frames_and_detach_restore(local_browser):
+    page = local_browser
+    page.evaluate('workbench.destroy();mount({renderMode:"viewport",renderBatchSize:5})')
+    page.wait_for_function('!workbench.viewer.coverage.rendering')
+    assert page.locator('[data-node-id]').count() == 510
+    page.evaluate("workbench.viewer.zoom(50);workbench.viewer.select('node','n509')")
+    page.wait_for_function('!workbench.viewer.coverage.rendering')
+    before = page.evaluate('workbench.viewer.camera')
+    with page.expect_popup() as info:
+        page.get_by_role('button', name='Open new window').click()
+    popup = info.value
+    popup.get_by_role('button', name='Return to page').wait_for()
+    popup.locator('[data-node-id="n509"]').wait_for(state='attached')
+    assert page.evaluate('workbench.viewer.camera') == before
+    popup.get_by_role('button', name='Fit').click()
+    popup.get_by_role('button', name='Return to page').click()
+    page.wait_for_function('!workbench.viewer.coverage.rendering')
+    assert page.locator('[data-node-id]').count() == 510
+    assert page.evaluate('workbench.viewer.selection.id') == 'n509'
+    assert page.evaluate('errors') == []

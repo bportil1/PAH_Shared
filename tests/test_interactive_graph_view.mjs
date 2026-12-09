@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   InteractiveGraphContractError,validateInteractiveGraphView,interactiveGraphLayout,
-  interactiveGraphTrace,interactiveLayerOverview,interactiveGraphRows,mountInteractiveGraph,mountInteractiveGraphWorkbench,exportSuppliedGraphSVG,exportInteractiveGraphPNG
+  interactiveGraphTrace,interactiveLayerOverview,interactiveGraphRows,mountInteractiveGraph,mountInteractiveGraphWorkbench,exportInteractiveGraphSVG,exportSuppliedGraphSVG,exportInteractiveGraphPNG
 } from '../src/pah_shared/static/interactive_graph_view.mjs';
 
 function example() {
@@ -24,7 +24,8 @@ class FakeElement {
   getAttribute(name){return this.attrs[name]??null;}
   removeAttribute(name){delete this.attrs[name];}
   appendChild(child){this.children.push(child);child.parent=this;return child;}
-  replaceChildren(...children){this.children=children;for(const child of children)child.parent=this;}
+  replaceChildren(...children){for(const child of this.children)child.parent=null;this.children=children;for(const child of children)child.parent=this;}
+  remove(){if(this.parent){this.parent.children=this.parent.children.filter(child=>child!==this);this.parent=null;}}
   addEventListener(name,fn){(this.listeners[name]??=[]).push(fn);}
   fire(name,overrides={}){const event={key:undefined,button:0,pointerId:0,clientX:0,clientY:0,deltaY:-50,
     target:this,preventDefault(){this.defaultPrevented=true;},stopPropagation(){},...overrides};
@@ -399,4 +400,120 @@ test('PNG pipeline reports decoding, blank canvas, encoding and cancellation ins
   const f=rasterFixture(),controller=new AbortController();
   const promise=exportInteractiveGraphPNG(f.viewer,{signal:controller.signal});controller.abort();
   await assert.rejects(promise,{name:'AbortError'});assert.equal(f.state.revoked,1);assert.equal(f.state.draws,0);
+});
+
+// Controlled animation-frame queue: no reliance on timers or external DOM.
+// A cancelled callback can be invoked deliberately to test generation guards.
+function frameScheduler(){
+  let next=0;const pending=new Map(),cancelled=[];
+  const win={requestAnimationFrame(fn){pending.set(++next,fn);return next;},
+    cancelAnimationFrame(id){if(pending.has(id)){cancelled.push(pending.get(id));pending.delete(id);}}};
+  function step(){const current=[...pending.values()];pending.clear();for(const fn of current)fn();}
+  return {win,pending,cancelled,step,drain(){let batches=0;while(pending.size){step();if(++batches>10000)throw new Error('Test frame queue did not settle');}return batches;}};
+}
+function progressiveFixture(input=example(),options={}){
+  const scheduler=frameScheduler(),document={defaultView:scheduler.win,createElementNS(_ns,name){return new FakeElement(name,document);}};
+  const root=new FakeElement('div',document),frames=[],events=[];
+  const viewer=mountInteractiveGraph(root,input,{document,renderMode:'viewport',renderBatchSize:2,viewportOverscan:0,
+    onViewportChange:frame=>frames.push(frame),onSelect:event=>events.push(event),...options});
+  return {viewer,root,scheduler,frames,events};
+}
+function wideGraph(){
+  const input=example();input.nodes=[{id:'left',position:{x:0,y:0}},{id:'center',position:{x:5000,y:0}},
+    {id:'right',position:{x:10000,y:0}},{id:'above',position:{x:5000,y:-3000}}];
+  input.edges=[{id:'crossing',source:'left',target:'right',directed:true},{id:'loop',source:'center',target:'center',directed:true},
+    {id:'far',source:'left',target:'left',directed:false}];input.overlays={};
+  input.display={layout:'recorded',coverage:{scope:'sampled',total_nodes:20,total_edges:30,seed:42}};return input;
+}
+test('viewport batches report mounted counts, target counts, source scope and preserve overlay status',()=>{
+  const {viewer,root,scheduler,frames}=progressiveFixture();
+  assert.equal(viewer.coverage.rendering,true);assert.equal(viewer.coverage.rendered_nodes,0);assert.equal(viewer.coverage.target_nodes,3);
+  assert.equal(viewer.svg.attrs['aria-busy'],'true');assert.equal(scheduler.pending.size,1);
+  scheduler.step();assert.equal(viewer.coverage.rendered_nodes,2);assert.equal(viewer.coverage.rendered_edges,0);
+  assert.equal(scheduler.drain(),2);assert.equal(viewer.coverage.rendering,false);assert.equal(viewer.svg.attrs['aria-busy'],'false');
+  assert.equal(viewer.coverage.rendered_nodes,3);assert.equal(viewer.coverage.rendered_edges,2);
+  assert.equal(viewer.coverage.source_scope,'exhaustive');assert.equal(viewer.coverage.scope,'viewport');
+  assert.equal(byNode(root,'child').attrs['data-overlay-status'],'measured');
+  assert.deepEqual(frames.map(f=>f.coverage.rendered_nodes+f.coverage.rendered_edges),[0,2,4,5]);
+  viewer.destroy();assert.equal(scheduler.pending.size,0);
+});
+test('viewport culls offscreen nodes but keeps conservative crossing-edge geometry, stable positions and source provenance',()=>{
+  const {viewer,root,scheduler}=progressiveFixture(wideGraph());scheduler.drain();
+  assert.equal(viewer.coverage.rendered_nodes,4);const center=byNode(root,'center'),position=center.attrs.transform;
+  viewer.zoom(60);scheduler.drain();
+  // Recenter to the middle object, because fit also includes the upper node.
+  viewer.select('node','center',{recenter:true});scheduler.drain();
+  assert.equal(byNode(root,'left'),undefined);assert.equal(byNode(root,'right'),undefined);
+  assert.ok(byEdge(root,'crossing'));assert.ok(byEdge(root,'loop'));assert.equal(byEdge(root,'far'),undefined);
+  assert.equal(byNode(root,'center').attrs.transform,position);
+  assert.equal(viewer.coverage.source_scope,'sampled');assert.equal(viewer.coverage.source_seed,42);
+  assert.equal(viewer.coverage.total_nodes,20);assert.equal(viewer.coverage.supplied_nodes,4);assert.equal(viewer.coverage.target_nodes,1);
+  assert.equal(viewer.snapshot().edges.length,3);assert.equal(viewer.snapshot().display.coverage.scope,'sampled');
+  const selected=byNode(root,'center');viewer.zoom(1.1);scheduler.drain();assert.equal(byNode(root,'center'),selected);
+  viewer.select('node','right');scheduler.drain();assert.ok(byNode(root,'right'));assert.match(byNode(root,'right').attrs.class,/is-selected/);
+  assert.equal(viewer.selection.id,'right');assert.equal(byNode(root,'center'),undefined);
+  viewer.fit();scheduler.drain();assert.equal(viewer.selection.id,'right');assert.equal(viewer.coverage.rendered_nodes,4);
+  viewer.destroy();
+});
+test('obsoleted work cannot append records after navigation, source replacement, overview or destroy',()=>{
+  const {viewer,root,scheduler,frames}=progressiveFixture(wideGraph(),{renderBatchSize:1});
+  scheduler.step();viewer.zoom(50);assert.equal(scheduler.cancelled.length,1);
+  const before=frames.length;scheduler.cancelled[0]();assert.equal(frames.length,before);
+  const old=viewer.snapshot();old.source_revision='rev2';old.nodes=[{id:'replacement',position:{x:0,y:0}}];old.edges=[];old.display.coverage={scope:'exhaustive',total_nodes:1,total_edges:0};
+  viewer.update(old);scheduler.cancelled.forEach(fn=>fn());scheduler.drain();
+  assert.ok(byNode(root,'replacement'));assert.equal(gather(root,n=>n.attrs['data-node-id']).length,1);
+  viewer.update(wideGraph());viewer.overview();scheduler.cancelled.forEach(fn=>fn());assert.equal(viewer.coverage.scope,'collapsed');
+  viewer.context();assert.equal(viewer.coverage.scope,'viewport');viewer.destroy();
+  const last=frames.length;scheduler.cancelled.forEach(fn=>fn());scheduler.drain();assert.equal(frames.length,last);assert.equal(root.children.length,0);
+});
+test('progressive selection retains live objects, applies trace and owner callbacks without re-emitting on mode switch',()=>{
+  const {viewer,root,scheduler,events}=progressiveFixture();scheduler.drain();const child=byNode(root,'child');
+  child.fire('keydown',{key:'Enter'});scheduler.drain();assert.equal(events.length,1);assert.equal(byNode(root,'child'),child);
+  assert.match(child.attrs.class,/is-selected/);assert.equal(events[0].id,'child');
+  viewer.select('node','root');viewer.focusSources(true);scheduler.drain();assert.equal(viewer.coverage.trace_only,true);
+  assert.equal(viewer.coverage.rendered_nodes,2);assert.equal(viewer.coverage.rendered_edges,1);assert.equal(byNode(root,'other'),undefined);
+  viewer.context();scheduler.drain();assert.ok(byNode(root,'other'));assert.equal(viewer.selection.id,'root');
+  viewer.setRenderMode('paged');assert.equal(viewer.coverage.scope,'exhaustive');assert.equal(events.length,2);
+  viewer.setRenderMode('viewport');scheduler.drain();assert.equal(viewer.selection.id,'root');assert.equal(events.length,2);
+  viewer.destroy();
+});
+test('progressive fit can render all 5,101 nodes and 15,101 edges with no inherited frame ceiling',()=>{
+  const input=example();input.nodes=Array.from({length:5101},(_,i)=>({id:`n${i}`,group:`g${i%40}`}));
+  input.edges=Array.from({length:15101},(_,i)=>({id:`e${i}`,source:`n${i%5101}`,target:`n${(i+1)%5101}`,directed:false}));
+  input.overlays={};input.display.coverage={scope:'exhaustive',total_nodes:5101,total_edges:15101};
+  const {viewer,root,scheduler}=progressiveFixture(input,{renderBatchSize:257});
+  assert.equal(viewer.coverage.target_nodes,5101);assert.equal(viewer.coverage.target_edges,15101);
+  assert.equal(scheduler.drain(),Math.ceil(20202/257));assert.equal(viewer.coverage.rendered_nodes,5101);assert.equal(viewer.coverage.rendered_edges,15101);
+  assert.equal(gather(root,n=>n.attrs['data-node-id']).length,5101);assert.equal(gather(root,n=>n.attrs['data-edge-id']).length,15101);
+  viewer.zoom(2);scheduler.drain();assert.ok(viewer.coverage.rendered_nodes<5101);assert.equal(viewer.snapshot().edges.length,15101);
+  viewer.fit();scheduler.drain();assert.equal(viewer.coverage.rendered_edges,15101);viewer.destroy();
+});
+test('progressive frame rebinds to a new owner scheduler and rejects invalid configuration',()=>{
+  const {viewer,root,scheduler}=progressiveFixture();const other=frameScheduler();viewer.svg.ownerDocument.defaultView=other.win;
+  viewer.refreshViewport();assert.equal(scheduler.pending.size,0);assert.equal(other.pending.size,1);
+  scheduler.cancelled.forEach(fn=>fn());other.drain();assert.equal(viewer.coverage.rendered_nodes,3);assert.ok(byEdge(root,'association'));
+  viewer.destroy();
+  for(const options of [{renderMode:'unknown'},{renderBatchSize:0},{viewportOverscan:-1},{viewportOverscan:Infinity}])
+    assert.throws(()=>mount(example(),options),InteractiveGraphContractError);
+  const empty=example();empty.nodes=[];empty.edges=[];empty.overlays={};empty.display.coverage={scope:'exhaustive',total_nodes:0,total_edges:0};
+  const f=progressiveFixture(empty);assert.equal(f.viewer.coverage.rendering,false);assert.equal(f.scheduler.pending.size,0);f.viewer.destroy();
+});
+test('partial viewport export records actual mounted counts and marks the incomplete frame',()=>{
+  const {viewer,root,scheduler}=progressiveFixture();scheduler.step();
+  const document=viewer.svg.ownerDocument,win=document.defaultView;
+  win.XMLSerializer=class{serializeToString(root){return root;}};
+  win.getComputedStyle=()=>({backgroundColor:'#fff',getPropertyValue(){return '';}});
+  function serializable(item){
+    item.style={setProperty(){}};
+    item.querySelectorAll=()=>gather(item,()=>true).slice(1);
+    item.cloneNode=()=>{const clone=serializable(new FakeElement(item.name,document));clone.attrs={...item.attrs};clone.text=item.text;
+      for(const child of item.children)clone.appendChild(child.cloneNode(true));return clone;};return item;
+  }
+  document.createElementNS=(_ns,name)=>serializable(new FakeElement(name,document));
+  gather(root,()=>true).forEach(serializable);
+  const exported=exportInteractiveGraphSVG(viewer),metadata=JSON.parse(gather(exported,n=>n.name==='desc')[0].textContent);
+  assert.equal(metadata.coverage.rendering,true);assert.equal(metadata.coverage.rendered_nodes,2);assert.equal(metadata.coverage.target_nodes,3);
+  assert.equal(gather(exported,n=>n.attrs['data-node-id']).length,2);
+  assert.ok(gather(exported,n=>n.name==='text').some(n=>n.textContent.includes('incomplete at export time')));
+  assert.equal(viewer.snapshot().nodes.length,3);scheduler.drain();viewer.destroy();
 });
