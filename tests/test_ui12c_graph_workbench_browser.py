@@ -226,3 +226,27 @@ def test_progressive_native_frames_and_detach_restore(local_browser):
     assert page.locator('[data-node-id]').count() == 510
     assert page.evaluate('workbench.viewer.selection.id') == 'n509'
     assert page.evaluate('errors') == []
+
+
+def test_ui12f03_owner_presentation_annotations(local_browser):
+    page = local_browser
+    page.evaluate('''()=>{
+      workbench.destroy();input.nodes=[{id:'n0',group:'top',label:'Root',presentation:{value_text:'0.0000',fill:'#e8f0ff',stroke:'#446a9b'}},
+        {id:'n1',group:'bottom',label:'Leaf',presentation:{value_text:'—'}}];
+      input.edges[0].presentation={annotation:'-0.1250',stroke:'#c46b43',dashed:true};
+      input.display.group_order=['top','bottom'];input.display.coverage.total_nodes=2;
+      mount({edgeAnnotations:true});
+    }''')
+    label = page.locator('[data-edge-id="edge"] .pah-ig-edge-annotation')
+    assert label.is_visible() and label.inner_text() == '-0.1250'
+    assert page.locator('[data-node-id="n0"] .pah-ig-node-bg').evaluate('(e)=>getComputedStyle(e).fill') == 'rgb(232, 240, 255)'
+    assert page.locator('[data-edge-id="edge"] .pah-ig-edge-line').evaluate('(e)=>getComputedStyle(e).stroke') == 'rgb(196, 107, 67)'
+    page.evaluate('workbench.viewer.setEdgeAnnotations(false)')
+    assert not label.is_visible()
+    page.evaluate('workbench.viewer.setEdgeAnnotations(true)')
+    assert label.is_visible()
+    with page.expect_download() as info:
+        page.get_by_role('button', name='Export supplied graph SVG').click()
+    root = ET.parse(info.value.path()).getroot()
+    ns = {'s': 'http://www.w3.org/2000/svg'}
+    assert root.find('.//s:text[@class="pah-ig-edge-annotation"]', ns).text == '-0.1250'

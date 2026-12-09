@@ -35,6 +35,44 @@ function el(doc,name,attrs={},text=null) {
   return item;
 }
 const copy = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+// Optional owner-authored presentation only. No arbitrary CSS, HTML, URLs or
+// scientific inference. Legacy graph-view@1 payloads remain valid unchanged.
+function presentation(value,name,kind){
+  if(value===undefined)return undefined;
+  if(!record(value))fail(`${name}: expected presentation object`);
+  const result={};
+  const texts=kind==='node'?['value_text','tooltip']:['annotation','default_annotation','tooltip'];
+  for(const key of texts)if(value[key]!==undefined)result[key]=string(value[key],`${name}.${key}`,0,false);
+  for(const key of (kind==='node'?['fill','stroke']:['stroke']))if(value[key]!==undefined){
+    if(typeof value[key]!=='string'||!/^#[0-9a-f]{6}$/i.test(value[key]))fail(`${name}.${key}: expected six-digit hex color`);
+    result[key]=value[key];
+  }
+  for(const key of (kind==='node'?['matched','muted']:['dashed']))if(value[key]!==undefined){
+    if(typeof value[key]!=='boolean')fail(`${name}.${key}: expected boolean`);
+    result[key]=value[key];
+  }
+  return result;
+}
+function orderedGroups(model,groups){
+  const order=model.display.group_order;
+  const keys=[...groups];
+  if(!order)return keys.sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+  const ranks=new Map(order.map((group,index)=>[group,index]));
+  return keys.sort((a,b)=>ranks.get(a)-ranks.get(b));
+}
+function presentationAttrs(p){
+  const attrs={};
+  if(p?.stroke)attrs['data-presentation-stroke']=p.stroke;
+  if(p?.fill)attrs['data-presentation-fill']=p.fill;
+  if(p?.matched)attrs['data-presentation-matched']='true';
+  if(p?.muted)attrs['data-presentation-muted']='true';
+  if(p?.dashed)attrs['data-presentation-dashed']='true';
+  const vars=[];
+  if(p?.stroke)vars.push(`--pah-ig-object-stroke:${p.stroke}`);
+  if(p?.fill)vars.push(`--pah-ig-object-fill:${p.fill}`);
+  if(vars.length)attrs.style=vars.join(';');
+  return attrs;
+}
 
 /** Validate a separate *presentation* view; IDs refer to owner-owned objects. */
 export function validateInteractiveGraphView(input) {
@@ -60,7 +98,8 @@ export function validateInteractiveGraphView(input) {
       if (!record(n.position) || !number(n.position.x) || !number(n.position.y)) fail(`nodes[${i}].position must have finite x/y`);
       position={x:n.position.x,y:n.position.y};
     }
-    return {id,label,kind,group,position};
+    const style=presentation(n.presentation,`nodes[${i}].presentation`,'node');
+    return {id,label,kind,group,position,...(style?{presentation:style}:{})};
   });
   const edges=input.edges.map((e,i)=>{
     if (!record(e)) fail(`edges[${i}] must be an object`);
@@ -72,12 +111,16 @@ export function validateInteractiveGraphView(input) {
     if(typeof e.directed!=='boolean') fail(`edges[${i}].directed must be explicit boolean`);
     if(e.traceable!==undefined && typeof e.traceable!=='boolean') fail(`edges[${i}].traceable must be boolean`);
     return {id,source,target,directed:e.directed,traceable:e.traceable===true,
-      label:string(e.label??'',`edges[${i}].label`,240,false),kind:string(e.kind??'',`edges[${i}].kind`,96,false)};
+      label:string(e.label??'',`edges[${i}].label`,240,false),kind:string(e.kind??'',`edges[${i}].kind`,96,false),
+      ...(e.presentation!==undefined?{presentation:presentation(e.presentation,`edges[${i}].presentation`,'edge')}:{})};
   });
   if(!record(input.display)) fail('display must be an object');
   const layout=input.display.layout;
   if(!['layers','recorded','circular'].includes(layout)) fail('display.layout must be layers, recorded, or circular');
   if(layout==='recorded' && nodes.some(n=>!n.position)) fail('Recorded layout requires all node positions');
+  const group_order=input.display.group_order;
+  if(group_order!==undefined && (!Array.isArray(group_order)||group_order.length!==groups.size||
+      new Set(group_order).size!==groups.size||group_order.some(g=>!groups.has(g))))fail('display.group_order must list each supplied group exactly once');
   const coverage=input.display.coverage;
   if(!record(coverage)) fail('display.coverage is required');
   const scope=coverage.scope;
@@ -112,7 +155,7 @@ export function validateInteractiveGraphView(input) {
   };
   // Cloned detached model: caller mutation never changes a mounted view.
   return {schema:'pah-shared.graph-view@1',view_id,source_revision,graph_role,title,nodes,edges,
-    display:{layout,coverage:{scope,total_nodes,total_edges,seed}},
+    display:{layout,coverage:{scope,total_nodes,total_edges,seed},...(group_order!==undefined?{group_order:[...group_order]}:{})},
     overlays:{nodes:validateOverlays(overlays.nodes,ids,'node'),edges:validateOverlays(overlays.edges,edgeIds,'edge')}};
 }
 
@@ -129,7 +172,7 @@ function layoutValidated(model) {
   }
   const groups = new Map();
   for(const node of model.nodes) {if(!groups.has(node.group)) groups.set(node.group,[]);groups.get(node.group).push(node);}
-  const types=[...groups.keys()].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+  const types=orderedGroups(model,groups.keys());
   const gapX=205, bandGap=185;
   let maxColumns=1;for(const items of groups.values())maxColumns=Math.max(maxColumns,items.length);
   const centerX=145+(maxColumns-1)*gapX/2;
@@ -171,7 +214,8 @@ export function interactiveGraphTrace(input, selectedId, options={}) {
 export function interactiveLayerOverview(input) {
   const model=validateInteractiveGraphView(input),groups=new Map();
   for(const node of model.nodes){if(!groups.has(node.group))groups.set(node.group,[]);groups.get(node.group).push(node);}
-  const summary=[...groups].map(([group,items])=>({id:`summary:${group}`,label:`${group||'ungrouped'} · ${items.length} nodes`,kind:'display_summary',group,count:items.length}));
+  const entries=model.display.group_order?orderedGroups(model,groups.keys()).map(group=>[group,groups.get(group)]):[...groups];
+  const summary=entries.map(([group,items])=>({id:`summary:${group}`,label:`${group||'ungrouped'} · ${items.length} nodes`,kind:'display_summary',group,count:items.length}));
   const present=new Set(summary.map(n=>n.id)),byId=new Map(model.nodes.map(n=>[n.id,n]));
   const pairCounts=new Map();
   for(const edge of model.edges){const a=byId.get(edge.source).group,b=byId.get(edge.target).group;
@@ -195,10 +239,18 @@ function validDimensions(width,height) {
 
 // The same geometry is used for live frames and complete supplied-view exports.
 // Only the live frame installs interactive handlers or selection/trace styling.
-function graphEdgeElement(doc,edge,a,b,status,{active=false,dimmed=false}={}) {
+function syncEdgeAnnotation(element,edge,enabled,dimmed){
+  if(edge.presentation?.annotation===undefined&&edge.presentation?.default_annotation===undefined)return;
+  const annotation=Array.from(element.children).find(child=>child.getAttribute('class')==='pah-ig-edge-annotation');
+  if(!annotation)return;
+  const text=enabled?(dimmed?'':edge.presentation?.annotation):edge.presentation?.default_annotation;
+  annotation.textContent=text??'';
+  annotation.setAttribute('display',text?'inline':'none');
+}
+function graphEdgeElement(doc,edge,a,b,status,{active=false,dimmed=false,edgeAnnotations=false}={}) {
   const path=el(doc,'g',{'data-edge-id':edge.id,'data-overlay-status':status,role:'button',tabindex:'0',
-    'aria-label':`Edge ${edge.label||edge.id}: ${edge.source} ${edge.directed?'to':'associated with'} ${edge.target}`,
-    class:`pah-ig-edge${active?' is-selected':''}${dimmed?' is-dimmed':''}`});
+    'aria-label':`Edge ${edge.label||edge.id}: ${edge.source} ${edge.directed?'to':'associated with'} ${edge.target}${edge.presentation?.tooltip?' · '+edge.presentation.tooltip:''}`,
+    class:`pah-ig-edge${active?' is-selected':''}${dimmed?' is-dimmed':''}`,...presentationAttrs(edge.presentation)});
   const loop=edge.source===edge.target || (a.x===b.x&&a.y===b.y);
   const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1;
   const ux=loop?0:dx/len,uy=loop?1:dy/len;
@@ -214,18 +266,23 @@ function graphEdgeElement(doc,edge,a,b,status,{active=false,dimmed=false}={}) {
     const bx=end.x-ux*10,by=end.y-uy*10;
     path.appendChild(el(doc,'polygon',{points:`${end.x},${end.y} ${bx-uy*5},${by+ux*5} ${bx+uy*5},${by-ux*5}`,class:'pah-ig-arrow-head'}));
   }
-  path.appendChild(el(doc,'title',{},edge.label||edge.id));
+  if(edge.presentation?.annotation!==undefined||edge.presentation?.default_annotation!==undefined){
+    path.appendChild(el(doc,'text',{x:a.x/2+b.x/2,y:loop?a.y-75:a.y/2+b.y/2-6,'text-anchor':'middle',class:'pah-ig-edge-annotation'}));
+    syncEdgeAnnotation(path,edge,edgeAnnotations,dimmed);
+  }
+  path.appendChild(el(doc,'title',{},edge.presentation?.tooltip??(edge.label||edge.id)));
   return path;
 }
-function graphNodeElement(doc,node,p,status,{active=false,dimmed=false}={}) {
+function graphNodeElement(doc,node,p,status,{active=false,dimmed=false,traced=false}={}) {
   const button=el(doc,'g',{transform:`translate(${p.x} ${p.y})`,role:'button',tabindex:'0',
-    'data-node-id':node.id,'data-overlay-status':status,
-    'aria-label':`Node ${node.label}; ${node.group}; analysis ${status}`,
-    class:`pah-ig-node${active?' is-selected':''}${dimmed?' is-dimmed':''}`});
+    'data-node-id':node.id,'data-overlay-status':status,'data-trace-member':String(traced),
+    'aria-label':`Node ${node.label}; ${node.group}; analysis ${status}${node.presentation?.tooltip?' · '+node.presentation.tooltip:''}`,
+    class:`pah-ig-node${active?' is-selected':''}${dimmed?' is-dimmed':''}`,...presentationAttrs(node.presentation)});
   button.appendChild(el(doc,'rect',{x:-82,y:-23,width:164,height:46,rx:8,class:'pah-ig-node-bg'}));
-  button.appendChild(el(doc,'text',{'text-anchor':'middle',y:5,class:'pah-ig-node-label'},
+  button.appendChild(el(doc,'text',{'text-anchor':'middle',y:node.presentation?.value_text!==undefined?-4:5,class:'pah-ig-node-label'},
     node.label.length>25?node.label.slice(0,22)+'…':node.label));
-  button.appendChild(el(doc,'title',{},`${node.label} — ${node.id} (${node.kind||node.group})`));
+  if(node.presentation?.value_text!==undefined)button.appendChild(el(doc,'text',{'text-anchor':'middle',y:14,class:'pah-ig-node-value'},node.presentation.value_text));
+  button.appendChild(el(doc,'title',{},node.presentation?.tooltip??`${node.label} — ${node.id} (${node.kind||node.group})`));
   return button;
 }
 
@@ -268,10 +325,11 @@ function viewportGeometry(model){
  * A view can be displayed without scientific observations or metrics.
  */
 export function mountInteractiveGraph(container,input,{document=container?.ownerDocument,width=1000,height=580,
-  onSelect=()=>{},onViewportChange=()=>{},renderMode='paged',renderBatchSize=100,viewportOverscan=80}={}) {
+  onSelect=()=>{},onViewportChange=()=>{},renderMode='paged',renderBatchSize=100,viewportOverscan=80,edgeAnnotations=false}={}) {
   if(!container||typeof container.replaceChildren!=='function'||!document?.createElementNS) fail('DOM container required');
   if(typeof onSelect!=='function'||typeof onViewportChange!=='function') fail('Event callbacks must be functions');
   validDimensions(width,height);
+  if(typeof edgeAnnotations!=='boolean')fail('edgeAnnotations must be boolean');
   if(!['paged','viewport'].includes(renderMode)||!Number.isSafeInteger(renderBatchSize)||renderBatchSize<=0||!number(viewportOverscan)||viewportOverscan<0)fail('Invalid progressive rendering options');
   let model=validateInteractiveGraphView(input),selected=null,dragging=null,destroyed=false;
   let manualOverview=false,groupFocus=null,groupPage=0,overviewPage=0,edgePage=0,focusOnly=false;
@@ -364,7 +422,7 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
         rendered_nodes:visibleNodes.length,rendered_edges:visibleEdges.length}};
   }
   function positionsFor(current) {
-    if(current.summary_ids){const groups=[...new Set(current.nodes.map(n=>n.group))].sort();
+    if(current.summary_ids){const groups=model.display.group_order?orderedGroups(model,new Set(current.nodes.map(n=>n.group))):[...new Set(current.nodes.map(n=>n.group))].sort();
       return new Map(current.nodes.map(n=>[n.id,{x:400,y:100+groups.indexOf(n.group)*155}]));}
     // Fast validated layout of the visible subset without requiring a new scientific object.
     if(model.display.layout==='recorded') return new Map(current.nodes.map(n=>[n.id,{...n.position}]));
@@ -372,7 +430,7 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
       return new Map(ordered.map((n,i)=>[n.id,{x:500+Math.cos(2*Math.PI*i/Math.max(1,ordered.length))*Math.max(160,ordered.length*3),
         y:290+Math.sin(2*Math.PI*i/Math.max(1,ordered.length))*Math.max(160,ordered.length*3)}]));}
     const groups=new Map();for(const n of current.nodes){if(!groups.has(n.group))groups.set(n.group,[]);groups.get(n.group).push(n);}
-    const tiers=[...groups.keys()].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+    const tiers=orderedGroups(model,groups.keys());
     const max=Math.max(1,...tiers.map(t=>groups.get(t).length));
     const center=145+(max-1)*205/2,positions=new Map();
     tiers.forEach((t,i)=>{const items=groups.get(t).slice().sort((a,b)=>a.id.localeCompare(b.id,undefined,{numeric:true}));
@@ -400,14 +458,16 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
     // Retain unchanged visible objects and their DOM identities on navigation.
     // Culling never removes a record from the validated snapshot.
     const styleFor=(kind,id)=>({active:selected?.kind===(kind==='nodes'?'node':'edge')&&selected.id===id,
-      dimmed:hasTrace&&!trace[kind].has(id)});
+      dimmed:hasTrace&&!trace[kind].has(id),traced:hasTrace&&trace[kind].has(id),edgeAnnotations});
     for(const kind of ['nodes','edges']){
       const keep=new Set(candidates[kind].map(r=>r.item.id));
       for(const [id,element] of frame[kind]){
         if(!keep.has(id)){element.remove();frame[kind].delete(id);continue;}
-        const {active,dimmed}=styleFor(kind,id);
+        const {active,dimmed,traced}=styleFor(kind,id);
         const cls=`pah-ig-${kind==='nodes'?'node':'edge'}${active?' is-selected':''}${dimmed?' is-dimmed':''}`;
         if(element.getAttribute('class')!==cls)element.setAttribute('class',cls);
+        if(kind==='edges')syncEdgeAnnotation(element,geometry.edges.get(id).item,edgeAnnotations,dimmed);
+        else element.setAttribute('data-trace-member',String(traced));
       }
     }
     const tasks=[];
@@ -466,7 +526,7 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
     for(const edge of current.edges){const a=byId.get(edge.source),b=byId.get(edge.target);if(!a||!b)continue;
       const active=selected?.kind==='edge'&&selected.id===edge.id;
       const path=graphEdgeElement(document,edge,a,b,model.overlays.edges[edge.id]?.status??'unavailable',
-        {active,dimmed:hasTrace&&!trace.edges.has(edge.id)});
+        {active,dimmed:hasTrace&&!trace.edges.has(edge.id),edgeAnnotations});
       const choose=()=>{if(current.summary_ids)return;select('edge',edge.id);};
       path.addEventListener('click',event=>{event.stopPropagation?.();choose();});
       path.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault?.();choose();}});
@@ -477,7 +537,7 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
     for(const node of current.nodes){const p=positions.get(node.id);if(!p)continue;
       const active=selected?.kind==='node' && selected.id===node.id;
       const status=model.overlays.nodes[node.id]?.status ?? 'unavailable';
-      const button=graphNodeElement(document,node,p,status,{active,dimmed:hasTrace&&!trace.nodes.has(node.id)});
+      const button=graphNodeElement(document,node,p,status,{active,dimmed:hasTrace&&!trace.nodes.has(node.id),traced:hasTrace&&trace.nodes.has(node.id)});
       const choose=()=>{
         if(current.summary_ids){if(current.automaticOverview||manualOverview){groupFocus=node.group;groupPage=0;manualOverview=false;selected=null;fit();}return;}
         select('node',node.id);
@@ -588,6 +648,9 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
     snapshot(){if(destroyed)fail('Viewer destroyed');return copy(model);},
     select,fit,zoom,
     get renderMode(){return renderMode;},
+    get edgeAnnotationsVisible(){return edgeAnnotations;},
+    setEdgeAnnotations(value){if(destroyed)return;if(typeof value!=='boolean')fail('edgeAnnotations must be boolean');
+      if(value===edgeAnnotations)return;edgeAnnotations=value;draw();notifyViewport();},
     // Rebind scheduled work after a consumer moves the SVG to another window.
     refreshViewport(){if(!destroyed&&inViewportMode()){drawViewport();notifyViewport();}},
     setRenderMode(mode){if(destroyed)fail('Viewer destroyed');if(!['paged','viewport'].includes(mode))fail('Invalid render mode');
@@ -656,7 +719,7 @@ export function exportInteractiveGraphSVG(viewer) {
   // Resolve the live viewer's CSS (including owner theme variables) into a
   // fixed set of SVG presentation properties; no stylesheet URLs or scripts.
   const properties=['fill','fill-opacity','stroke','stroke-width','stroke-opacity','stroke-dasharray',
-    'stroke-linecap','stroke-linejoin','opacity','font-family','font-size','font-weight','font-style','text-anchor'];
+    'stroke-linecap','stroke-linejoin','opacity','display','font-family','font-size','font-weight','font-style','text-anchor'];
   originals.forEach((item,i)=>{
     const computed=win.getComputedStyle(item);
     for(const key of properties){const value=computed.getPropertyValue(key);
@@ -685,6 +748,12 @@ const exportStyle = `
 .pah-ig-edge-line { stroke:#748da8; stroke-width:2; }
 .pah-ig-arrow-head { fill:#748da8; }
 [data-overlay-status="insufficient_support"] .pah-ig-node-bg { stroke-dasharray:5 4; }
+.pah-ig-node[data-presentation-fill] .pah-ig-node-bg { fill:var(--pah-ig-object-fill); }
+.pah-ig-node[data-presentation-stroke] .pah-ig-node-bg { stroke:var(--pah-ig-object-stroke); }
+.pah-ig-edge[data-presentation-stroke] .pah-ig-edge-line { stroke:var(--pah-ig-object-stroke); }
+.pah-ig-edge[data-presentation-stroke] .pah-ig-arrow-head { fill:var(--pah-ig-object-stroke); }
+.pah-ig-edge[data-presentation-dashed] .pah-ig-edge-line { stroke-dasharray:6 5; }
+.pah-ig-edge-annotation,.pah-ig-node-value { fill:#193657;font:10px system-ui,sans-serif; }
 `;
 function requireNotAborted(signal){
   if(signal?.aborted){const error=new Error('Graph export cancelled');error.name='AbortError';throw error;}
@@ -697,11 +766,12 @@ function requireNotAborted(signal){
  */
 export async function exportSuppliedGraphSVG(input,{
   document:doc=globalThis.document, width=1600,height=1000, batchSize=256,
-  signal,onProgress=()=>{},yieldControl=()=>new Promise(resolve=>setTimeout(resolve,0))
+  signal,onProgress=()=>{},yieldControl=()=>new Promise(resolve=>setTimeout(resolve,0)),edgeAnnotations=false
 }={}) {
   if(!doc?.createElementNS || !doc.defaultView?.XMLSerializer)fail('SVG export requires a browser document');
   if(!Number.isSafeInteger(width)||width<=0||!Number.isSafeInteger(height)||height<=0||!Number.isSafeInteger(height+64))fail('Invalid SVG export dimensions');
   if(!Number.isSafeInteger(batchSize)||batchSize<=0||typeof onProgress!=='function'||typeof yieldControl!=='function')fail('Invalid export batching options');
+  if(typeof edgeAnnotations!=='boolean')fail('edgeAnnotations must be boolean');
   requireNotAborted(signal);
   const serializer=new doc.defaultView.XMLSerializer();
   const model=validateInteractiveGraphView(input),positions=layoutValidated(model),area=bounds(positions);
@@ -715,7 +785,7 @@ export async function exportSuppliedGraphSVG(input,{
   outer.appendChild(el(doc,'desc',{},JSON.stringify({view_id:model.view_id,source_revision:model.source_revision,
     graph_role:model.graph_role,export_scope:'supplied_graph',coverage:model.display.coverage,
     supplied_nodes:model.nodes.length,supplied_edges:model.edges.length,layout:model.display.layout,
-    presentation:'neutral_full_supplied_layout',label_policy:'abbreviated visible labels; full labels in titles; metric values in supplied JSON'})));
+    presentation:'full_supplied_layout_with_owner_presentation',edge_annotations:edgeAnnotations,label_policy:'abbreviated node labels; owner annotations when supplied; metric values in supplied JSON'})));
   outer.appendChild(el(doc,'style',{},exportStyle));
   outer.appendChild(el(doc,'rect',{width,height:height+64,fill:'#ffffff'}));
   const inner=el(doc,'svg',{width,height,viewBox:`${area.left} ${area.top} ${w} ${h}`,overflow:'hidden'});
@@ -738,7 +808,7 @@ export async function exportSuppliedGraphSVG(input,{
       if(completed<total){await yieldControl();requireNotAborted(signal);}
     }
   }
-  await appendBatches(model.edges,edgeLayer,edge=>graphEdgeElement(doc,edge,positions.get(edge.source),positions.get(edge.target),model.overlays.edges[edge.id]?.status??'unavailable'));
+  await appendBatches(model.edges,edgeLayer,edge=>graphEdgeElement(doc,edge,positions.get(edge.source),positions.get(edge.target),model.overlays.edges[edge.id]?.status??'unavailable',{edgeAnnotations}));
   await appendBatches(model.nodes,nodeLayer,node=>graphNodeElement(doc,node,positions.get(node.id),model.overlays.nodes[node.id]?.status??'unavailable'));
   requireNotAborted(signal);
   const c=model.display.coverage;
@@ -890,7 +960,7 @@ export function mountInteractiveGraphWorkbench(container,input,{
   if(allowExport){
     exportButtons.push(action('Export viewport SVG',()=>download(exportInteractiveGraphSVG(viewer),'image/svg+xml','graph-viewport.svg')));
     exportButtons.push(action('Export viewport PNG',()=>runExport('Generating viewport PNG',signal=>exportInteractiveGraphPNG(viewer,{signal}),'image/png','graph-viewport.png')));
-    exportButtons.push(action('Export supplied graph SVG',()=>runExport('Generating supplied graph SVG',(signal,onProgress)=>exportSuppliedGraphSVG(viewer.snapshot(),{document:shell.ownerDocument,signal,onProgress}),'image/svg+xml','graph-supplied-view.svg')));
+    exportButtons.push(action('Export supplied graph SVG',()=>runExport('Generating supplied graph SVG',(signal,onProgress)=>exportSuppliedGraphSVG(viewer.snapshot(),{document:shell.ownerDocument,signal,onProgress,edgeAnnotations:viewer.edgeAnnotationsVisible}),'image/svg+xml','graph-supplied-view.svg')));
     exportButtons.push(action('Export supplied graph JSON',()=>download(JSON.stringify(viewer.snapshot(),null,2),'application/json','graph-supplied-view.json')));
     cancelExportButton=action('Cancel export',()=>exportController?.abort());
   }

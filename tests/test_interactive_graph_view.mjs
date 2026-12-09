@@ -517,3 +517,52 @@ test('partial viewport export records actual mounted counts and marks the incomp
   assert.ok(gather(exported,n=>n.name==='text').some(n=>n.textContent.includes('incomplete at export time')));
   assert.equal(viewer.snapshot().nodes.length,3);scheduler.drain();viewer.destroy();
 });
+
+test('owner presentation validates text and safe palette, and explicit groups are ordered in layout and overview',()=>{
+  const input=example();input.display.group_order=['1','0'];
+  input.nodes[0].presentation={value_text:'0.0000',fill:'#e8f0ff',stroke:'#446a9b',tooltip:'<script>literal</script>',matched:true};
+  input.edges[0].presentation={annotation:'-0.1234',stroke:'#c46b43',dashed:true};
+  const normalized=validateInteractiveGraphView(input);
+  assert.deepEqual(normalized.nodes[0].presentation,input.nodes[0].presentation);
+  assert.ok(interactiveGraphLayout(input).get('child').y<interactiveGraphLayout(input).get('root').y);
+  assert.deepEqual(interactiveLayerOverview(input).nodes.map(n=>n.group),['1','0']);
+  for(const change of [v=>v.display.group_order=['0','0'],v=>v.display.group_order=['0'],v=>v.display.group_order=['0','2'],
+    v=>v.nodes[0].presentation.fill='url(https://example.invalid)',v=>v.nodes[0].presentation.value_text=123,
+    v=>v.edges[0].presentation.stroke='#fff;stroke:red',v=>v.edges[0].presentation.dashed='true']){
+    const invalid=JSON.parse(JSON.stringify(input));change(invalid);assert.throws(()=>validateInteractiveGraphView(invalid),InteractiveGraphContractError);
+  }
+  const {root,viewer}=mount(input);
+  assert.match(byNode(root,'root').attrs.style,/--pah-ig-object-fill:#e8f0ff/);
+  assert.equal(gather(byNode(root,'root'),n=>n.attrs.class==='pah-ig-node-value')[0].textContent,'0.0000');
+  assert.equal(gather(root,n=>n.name==='script').length,0);
+  assert.equal(gather(byNode(root,'root'),n=>n.name==='title')[0].textContent,'<script>literal</script>');
+  viewer.destroy();
+});
+const annotationFor=(root,id)=>gather(byEdge(root,id),n=>n.attrs.class==='pah-ig-edge-annotation')[0];
+test('numeric annotations toggle on and off with explicit default, preserving progressive identities and trace selection',()=>{
+  const input=example();input.edges[0].presentation={annotation:'-0.1234',default_annotation:'0.4000'};
+  input.edges[1].presentation={annotation:'0.0000'};
+  const {viewer,root,scheduler}=progressiveFixture(input);scheduler.drain();
+  const edge=byEdge(root,'child-edge');assert.equal(annotationFor(root,'child-edge').textContent,'0.4000');
+  assert.equal(annotationFor(root,'association').attrs.display,'none');
+  viewer.setEdgeAnnotations(true);scheduler.drain();
+  assert.equal(byEdge(root,'child-edge'),edge);assert.equal(annotationFor(root,'child-edge').textContent,'-0.1234');
+  assert.equal(annotationFor(root,'association').textContent,'0.0000');
+  viewer.select('node','root');scheduler.drain();assert.equal(annotationFor(root,'association').attrs.display,'none');
+  assert.equal(viewer.selection.id,'root');viewer.setEdgeAnnotations(false);scheduler.drain();
+  assert.equal(annotationFor(root,'child-edge').textContent,'0.4000');
+  assert.equal(viewer.snapshot().edges[0].presentation.annotation,'-0.1234');
+  viewer.setRenderMode('paged');viewer.setEdgeAnnotations(true);assert.equal(annotationFor(root,'child-edge').textContent,'-0.1234');
+  viewer.destroy();
+});
+test('supplied SVG retains safe owner palette and selectable annotation policy in standalone export',async()=>{
+  const input=example();input.edges[0].presentation={annotation:'0.0000',stroke:'#278f8d'};
+  input.nodes[0].presentation={value_text:'—',fill:'#e8f0ff'};
+  const root=await exportSuppliedGraphSVG(input,{document:exportDocument(),edgeAnnotations:true});
+  assert.equal(annotationFor(root,'child-edge').textContent,'0.0000');
+  assert.equal(byEdge(root,'child-edge').attrs['data-presentation-stroke'],'#278f8d');
+  assert.equal(gather(byNode(root,'root'),n=>n.attrs.class==='pah-ig-node-value')[0].textContent,'—');
+  assert.equal(JSON.parse(gather(root,n=>n.name==='desc')[0].textContent).edge_annotations,true);
+  const off=await exportSuppliedGraphSVG(input,{document:exportDocument()});
+  assert.equal(annotationFor(off,'child-edge').attrs.display,'none');
+});
