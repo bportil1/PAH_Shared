@@ -5,6 +5,10 @@ No host, scientific-engine, network, or database dependencies are imported here.
 from importlib.resources import files
 
 from .table_view import TableContractError, select_view, validate_snapshot
+from .matrix_working import (
+    MATRIX_PLAN_SCHEMA, MATRIX_EXTRACTION_SCHEMA, profile_matrix_columns,
+    grouped_matrix_columns, matrix_extraction_plan, extract_matrix,
+)
 
 __version__ = "0.4.0"
 TABLE_CONTRACT_VERSION = "1.0"
@@ -23,4 +27,6 @@ def static_asset(name: str):
 __all__ = [
     "TABLE_CONTRACT_VERSION", "TableContractError", "select_view",
     "static_asset", "validate_snapshot", "__version__",
+    "MATRIX_PLAN_SCHEMA", "MATRIX_EXTRACTION_SCHEMA", "profile_matrix_columns",
+    "grouped_matrix_columns", "matrix_extraction_plan", "extract_matrix",
 ]
