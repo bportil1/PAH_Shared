@@ -37,3 +37,7 @@
 .pah-interactive-graph .pah-ig-node[data-presentation-matched]:not(.is-selected) .pah-ig-node-bg { stroke:var(--pah-ig-selection,#168ccb);stroke-width:3; }
 .pah-interactive-graph .pah-ig-edge-annotation,.pah-interactive-graph .pah-ig-node-value { fill:var(--pah-ig-text,#193657);font:10px system-ui,sans-serif; }
 .pah-interactive-graph .pah-ig-edge-annotation { paint-order:stroke;stroke:var(--pah-ig-bg,#f5f8fc);stroke-width:3;stroke-linejoin:round; }
+
+/* UI-12F-04: emphasize recorded source paths without replacing owner colors. */
+.pah-interactive-graph .pah-ig-edge[data-trace-member="true"]:not(.is-selected) .pah-ig-edge-line { stroke-width:3.5; }
+.pah-interactive-graph .pah-ig-node[data-trace-member="true"]:not(.is-selected) .pah-ig-node-bg { stroke-width:2.6; }

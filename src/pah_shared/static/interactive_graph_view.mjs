@@ -247,8 +247,8 @@ function syncEdgeAnnotation(element,edge,enabled,dimmed){
   annotation.textContent=text??'';
   annotation.setAttribute('display',text?'inline':'none');
 }
-function graphEdgeElement(doc,edge,a,b,status,{active=false,dimmed=false,edgeAnnotations=false}={}) {
-  const path=el(doc,'g',{'data-edge-id':edge.id,'data-overlay-status':status,role:'button',tabindex:'0',
+function graphEdgeElement(doc,edge,a,b,status,{active=false,dimmed=false,traced=false,edgeAnnotations=false}={}) {
+  const path=el(doc,'g',{'data-edge-id':edge.id,'data-overlay-status':status,'data-trace-member':String(traced),role:'button',tabindex:'0',
     'aria-label':`Edge ${edge.label||edge.id}: ${edge.source} ${edge.directed?'to':'associated with'} ${edge.target}${edge.presentation?.tooltip?' · '+edge.presentation.tooltip:''}`,
     class:`pah-ig-edge${active?' is-selected':''}${dimmed?' is-dimmed':''}`,...presentationAttrs(edge.presentation)});
   const loop=edge.source===edge.target || (a.x===b.x&&a.y===b.y);
@@ -467,7 +467,7 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
         const cls=`pah-ig-${kind==='nodes'?'node':'edge'}${active?' is-selected':''}${dimmed?' is-dimmed':''}`;
         if(element.getAttribute('class')!==cls)element.setAttribute('class',cls);
         if(kind==='edges')syncEdgeAnnotation(element,geometry.edges.get(id).item,edgeAnnotations,dimmed);
-        else element.setAttribute('data-trace-member',String(traced));
+        element.setAttribute('data-trace-member',String(traced));
       }
     }
     const tasks=[];
@@ -526,7 +526,7 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
     for(const edge of current.edges){const a=byId.get(edge.source),b=byId.get(edge.target);if(!a||!b)continue;
       const active=selected?.kind==='edge'&&selected.id===edge.id;
       const path=graphEdgeElement(document,edge,a,b,model.overlays.edges[edge.id]?.status??'unavailable',
-        {active,dimmed:hasTrace&&!trace.edges.has(edge.id),edgeAnnotations});
+        {active,dimmed:hasTrace&&!trace.edges.has(edge.id),traced:hasTrace&&trace.edges.has(edge.id),edgeAnnotations});
       const choose=()=>{if(current.summary_ids)return;select('edge',edge.id);};
       path.addEventListener('click',event=>{event.stopPropagation?.();choose();});
       path.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault?.();choose();}});
@@ -862,7 +862,7 @@ export async function exportInteractiveGraphPNG(viewer,{scale=1,signal}={}){
  * camera, current page and selection. No new scientific application is launched.
  */
 export function mountInteractiveGraphWorkbench(container,input,{
-  allowExport=true,allowDetach=true,allowProgressiveRendering=false,onError=()=>{},...options
+  allowExport=true,allowDetach=true,allowProgressiveRendering=false,showEdgeAnnotationControl=false,onError=()=>{},...options
 }={}) {
   const doc=container?.ownerDocument, win=doc?.defaultView;
   if(!doc?.createElement || !win || typeof container.replaceChildren!=='function' || typeof onError!=='function')fail('Browser workbench requires a document and error callback');
@@ -874,7 +874,7 @@ export function mountInteractiveGraphWorkbench(container,input,{
   const status=make('div');status.className='pah-ig-status';status.setAttribute('role','status');
   const graph=make('div');graph.className='pah-ig-stage';
   shell.append(toolbar,status,graph);
-  let popup=null,closed=false,viewer,fullscreenButton,detachButton,previousButton,nextButton,traceButton,progressiveButton;
+  let popup=null,closed=false,viewer,fullscreenButton,detachButton,previousButton,nextButton,traceButton,progressiveButton,annotationButton;
   let lastFrame=null,errorText='',exportProgress='',exportController=null,cancelExportButton=null;
   const exportButtons=[];
   const report=error=>{errorText=error instanceof Error?error.message:String(error);refresh();onError(error);};
@@ -885,6 +885,7 @@ export function mountInteractiveGraphWorkbench(container,input,{
     const edges=c.edge_page_count>1?` · edge page ${c.edge_page_index+1}/${c.edge_page_count}`:'';
     const progress=c.scope==='viewport'?` · ${c.rendering?'Rendering':'Ready'} ${c.rendered_nodes+c.rendered_edges}/${c.target_nodes+c.target_edges} viewport candidates · source ${c.source_scope} (${c.supplied_nodes} nodes, ${c.supplied_edges} edges supplied)`:'';
     if(progressiveButton)progressiveButton.setAttribute('aria-pressed',String(viewer.renderMode==='viewport'));
+    if(annotationButton)annotationButton.setAttribute('aria-pressed',String(viewer.edgeAnnotationsVisible));
     status.textContent=`${viewer.viewDescription} · ${c.scope} · frame ${c.rendered_nodes}/${c.total_nodes} nodes, ${c.rendered_edges}/${c.total_edges} edges${page}${edges}${progress} · ${Math.round(viewer.camera.zoom*100)}%${exportProgress?' · '+exportProgress:''}${errorText?' · '+errorText:''}`;
     for(const button of exportButtons)button.disabled=Boolean(exportController);
     if(cancelExportButton)cancelExportButton.disabled=!exportController;
@@ -901,6 +902,7 @@ export function mountInteractiveGraphWorkbench(container,input,{
   action('Zoom in',()=>viewer.zoom(1.2));action('Zoom out',()=>viewer.zoom(1/1.2));action('Fit',()=>viewer.fit());
   action('Overview',()=>viewer.overview());action('Context',()=>viewer.context());
   if(allowProgressiveRendering||options.renderMode==='viewport')progressiveButton=action('Progressive viewport',()=>viewer.setRenderMode(viewer.renderMode==='viewport'?'paged':'viewport'));
+  if(showEdgeAnnotationControl)annotationButton=action('Edge annotations',()=>viewer.setEdgeAnnotations(!viewer.edgeAnnotationsVisible));
   traceButton=action('Trace sources',()=>viewer.focusSources(!viewer.focusOnly));
   previousButton=action('Previous page',()=>viewer.previousPage());nextButton=action('Next page',()=>viewer.nextPage());
   fullscreenButton=action('Fullscreen',()=>{const owner=shell.ownerDocument;
@@ -967,13 +969,14 @@ export function mountInteractiveGraphWorkbench(container,input,{
   const {onViewportChange=()=>{},onSelect=()=>{},...mountOptions}=options;
   // Validate and mount before replacing existing consumer content.
   viewer=mountInteractiveGraph(graph,input,{...mountOptions,document:doc,onViewportChange:frame=>{
-    lastFrame=frame;if(viewer){refresh();onViewportChange(frame);}
-  },onSelect:event=>{refresh();onSelect(event);}});
+    lastFrame=frame;if(viewer){refresh();publishFrame();}
+  },onSelect:event=>{refresh();publishFrame();onSelect(event);}});
   container.replaceChildren(shell);
   doc.addEventListener('fullscreenchange',refresh);
   const destroy=()=>{if(closed)return;closed=true;exportController?.abort();restore();doc.removeEventListener('fullscreenchange',refresh);
     win.removeEventListener('pagehide',destroy);win.removeEventListener('focus',onOpenerFocus);viewer.destroy();shell.remove();};
   win.addEventListener('pagehide',destroy);win.addEventListener('focus',onOpenerFocus);
-  refresh();if(lastFrame)onViewportChange(lastFrame);
+  function publishFrame(){if(lastFrame&&!closed)onViewportChange({...lastFrame,coverage:viewer.coverage,camera:viewer.camera,selection:viewer.selection,edge_annotations:viewer.edgeAnnotationsVisible});}
+  refresh();publishFrame();
   return {viewer,shell,detach,restore,destroy};
 }

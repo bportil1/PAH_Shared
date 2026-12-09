@@ -250,3 +250,24 @@ def test_ui12f03_owner_presentation_annotations(local_browser):
     root = ET.parse(info.value.path()).getroot()
     ns = {'s': 'http://www.w3.org/2000/svg'}
     assert root.find('.//s:text[@class="pah-ig-edge-annotation"]', ns).text == '-0.1250'
+
+
+def test_ui12f04_annotation_control_and_detached_state(local_browser):
+    page = local_browser
+    page.evaluate('workbench.destroy(); mount({showEdgeAnnotationControl:true})')
+    annotation = page.get_by_role('button', name='Edge annotations', exact=True)
+    annotation.click()
+    assert annotation.get_attribute('aria-pressed') == 'true'
+    assert page.evaluate('frames.at(-1).edge_annotations') is True
+    page.evaluate("workbench.viewer.select('node','n509',{recenter:true})")
+    with page.expect_popup() as info:
+        page.get_by_role('button', name='Open new window').click()
+    popup = info.value
+    popup.get_by_role('button', name='Return to page').wait_for()
+    popup.get_by_role('button', name='Edge annotations', exact=True).click()
+    assert page.evaluate('frames.at(-1).edge_annotations') is False
+    popup.get_by_role('button', name='Return to page').click()
+    assert annotation.get_attribute('aria-pressed') == 'false'
+    assert page.evaluate('workbench.viewer.selection.id') == 'n509'
+    page.get_by_role('button', name='Overview', exact=True).click()
+    assert page.evaluate('frames.at(-1).selection') is None

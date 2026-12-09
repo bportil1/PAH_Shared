@@ -566,3 +566,20 @@ test('supplied SVG retains safe owner palette and selectable annotation policy i
   const off=await exportSuppliedGraphSVG(input,{document:exportDocument()});
   assert.equal(annotationFor(off,'child-edge').attrs.display,'none');
 });
+
+test('UI-12F-04 workbench publishes actual selection and annotation state and emphasizes only recorded traces',()=>{
+  const docListeners=new Map(),windowListeners=new Map();
+  const win={addEventListener:(n,f)=>windowListeners.set(n,f),removeEventListener:n=>windowListeners.delete(n),location:{origin:'http://127.0.0.1'}};
+  const document={defaultView:win,fullscreenEnabled:false,createElement(name){const e=new FakeElement(name,this);e.append=(...items)=>items.forEach(item=>e.appendChild(item));return e;},
+    createElementNS(ns,name){return new FakeElement(name,this);},addEventListener:(n,f)=>docListeners.set(n,f),removeEventListener:n=>docListeners.delete(n)};
+  const root=document.createElement('div'),frames=[];
+  const input=example();input.edges[0].presentation={annotation:'0.0000'};
+  const wb=mountInteractiveGraphWorkbench(root,input,{showEdgeAnnotationControl:true,allowDetach:false,allowExport:false,onViewportChange:f=>frames.push(f)});
+  const button=label=>gather(root,e=>e.name==='button'&&e.textContent===label)[0];
+  button('Edge annotations').fire('click');assert.equal(frames.at(-1).edge_annotations,true);assert.equal(button('Edge annotations').getAttribute('aria-pressed'),'true');
+  byNode(root,'root').fire('click');assert.deepEqual(frames.at(-1).selection,{kind:'node',id:'root'});
+  assert.equal(byEdge(root,'child-edge').getAttribute('data-trace-member'),'true');
+  assert.equal(byEdge(root,'association').getAttribute('data-trace-member'),'false');
+  button('Overview').fire('click');assert.equal(frames.at(-1).selection,null);
+  wb.destroy();assert.equal(root.children.length,0);assert.equal(docListeners.size,0);assert.equal(windowListeners.size,0);
+});
