@@ -10,6 +10,12 @@ from .matrix_working import (
     grouped_matrix_columns, matrix_extraction_plan, extract_matrix,
 )
 
+from .matrix_transform import (
+    MATRIX_TRANSFORM_PLAN_SCHEMA, MATRIX_TRANSFORM_PREVIEW_SCHEMA,
+    MATRIX_TRANSFORM_EXTRACTION_SCHEMA, preview_matrix_transformations,
+    matrix_transformation_plan, extract_transformed_matrix,
+)
+
 __version__ = "0.4.0"
 TABLE_CONTRACT_VERSION = "1.0"
 
@@ -29,4 +35,7 @@ __all__ = [
     "static_asset", "validate_snapshot", "__version__",
     "MATRIX_PLAN_SCHEMA", "MATRIX_EXTRACTION_SCHEMA", "profile_matrix_columns",
     "grouped_matrix_columns", "matrix_extraction_plan", "extract_matrix",
+    "MATRIX_TRANSFORM_PLAN_SCHEMA", "MATRIX_TRANSFORM_PREVIEW_SCHEMA",
+    "MATRIX_TRANSFORM_EXTRACTION_SCHEMA", "preview_matrix_transformations",
+    "matrix_transformation_plan", "extract_transformed_matrix",
 ]
