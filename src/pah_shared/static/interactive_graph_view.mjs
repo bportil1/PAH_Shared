@@ -118,7 +118,9 @@ export function validateInteractiveGraphView(input) {
 
 /** Adapted from pyPIQUE's layer layout; tiers are explicit *display groups*. */
 export function interactiveGraphLayout(view) {
-  const model = validateInteractiveGraphView(view);
+  return layoutValidated(validateInteractiveGraphView(view));
+}
+function layoutValidated(model) {
   if(model.display.layout==='recorded') return new Map(model.nodes.map(n=>[n.id,{...n.position}]));
   if(model.display.layout==='circular') {
     const count=Math.max(1,model.nodes.length);
@@ -129,7 +131,7 @@ export function interactiveGraphLayout(view) {
   for(const node of model.nodes) {if(!groups.has(node.group)) groups.set(node.group,[]);groups.get(node.group).push(node);}
   const types=[...groups.keys()].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
   const gapX=205, bandGap=185;
-  const maxColumns=Math.max(1,...types.map(type=>groups.get(type).length));
+  let maxColumns=1;for(const items of groups.values())maxColumns=Math.max(maxColumns,items.length);
   const centerX=145+(maxColumns-1)*gapX/2;
   const positions=new Map();
   types.forEach((type,i)=>{
@@ -191,6 +193,42 @@ function validDimensions(width,height) {
   if(!Number.isInteger(width)||!Number.isInteger(height)||width<320||width>4096||height<240||height>4096) fail('Invalid view dimensions');
 }
 
+// The same geometry is used for live frames and complete supplied-view exports.
+// Only the live frame installs interactive handlers or selection/trace styling.
+function graphEdgeElement(doc,edge,a,b,status,{active=false,dimmed=false}={}) {
+  const path=el(doc,'g',{'data-edge-id':edge.id,'data-overlay-status':status,role:'button',tabindex:'0',
+    'aria-label':`Edge ${edge.label||edge.id}: ${edge.source} ${edge.directed?'to':'associated with'} ${edge.target}`,
+    class:`pah-ig-edge${active?' is-selected':''}${dimmed?' is-dimmed':''}`});
+  const loop=edge.source===edge.target || (a.x===b.x&&a.y===b.y);
+  const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1;
+  const ux=loop?0:dx/len,uy=loop?1:dy/len;
+  // Directional endpoint and arrowhead reflect the actual drawn relation,
+  // not a blanket down-arrow that would falsely reverse upward links.
+  const start={x:a.x+ux*28,y:a.y+uy*28};
+  const end=loop?{x:a.x,y:a.y-23}:{x:b.x-ux*28,y:b.y-uy*28};
+  const d=loop
+    ? `M ${a.x} ${a.y-23} C ${a.x-55} ${a.y-85}, ${a.x+55} ${a.y-85}, ${a.x} ${a.y-23}`
+    : `M ${start.x} ${start.y} C ${start.x} ${(start.y+end.y)/2}, ${end.x} ${(start.y+end.y)/2}, ${end.x} ${end.y}`;
+  path.appendChild(el(doc,'path',{d,fill:'none',class:'pah-ig-edge-line'}));
+  if(edge.directed) {
+    const bx=end.x-ux*10,by=end.y-uy*10;
+    path.appendChild(el(doc,'polygon',{points:`${end.x},${end.y} ${bx-uy*5},${by+ux*5} ${bx+uy*5},${by-ux*5}`,class:'pah-ig-arrow-head'}));
+  }
+  path.appendChild(el(doc,'title',{},edge.label||edge.id));
+  return path;
+}
+function graphNodeElement(doc,node,p,status,{active=false,dimmed=false}={}) {
+  const button=el(doc,'g',{transform:`translate(${p.x} ${p.y})`,role:'button',tabindex:'0',
+    'data-node-id':node.id,'data-overlay-status':status,
+    'aria-label':`Node ${node.label}; ${node.group}; analysis ${status}`,
+    class:`pah-ig-node${active?' is-selected':''}${dimmed?' is-dimmed':''}`});
+  button.appendChild(el(doc,'rect',{x:-82,y:-23,width:164,height:46,rx:8,class:'pah-ig-node-bg'}));
+  button.appendChild(el(doc,'text',{'text-anchor':'middle',y:5,class:'pah-ig-node-label'},
+    node.label.length>25?node.label.slice(0,22)+'…':node.label));
+  button.appendChild(el(doc,'title',{},`${node.label} — ${node.id} (${node.kind||node.group})`));
+  return button;
+}
+
 /**
  * Mount an opt-in scientific viewer. No DOM is touched until explicit mount.
  * API intentionally resembles pyPIQUE's mount/update/fit/zoom/overview/context.
@@ -205,7 +243,7 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
   let manualOverview=false,groupFocus=null,groupPage=0,overviewPage=0,edgePage=0,focusOnly=false;
   const PAGE_SIZE=12;
   let camera={x:0,y:0,zoom:1};
-  let lastCoverage=null;
+  let lastCoverage=null, cameraLayer=null;
   let knownIds={nodes:new Set(model.nodes.map(n=>n.id)),edges:new Set(model.edges.map(e=>e.id))};
   let cachedTrace=null;
   let overviewCache=null;
@@ -290,6 +328,10 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
       const left=center-(items.length-1)*205/2;items.forEach((n,j)=>positions.set(n.id,{x:left+j*205,y:95+i*185}));});
     return positions;
   }
+  function applyCamera(){
+    if(destroyed)return;
+    cameraLayer?.setAttribute('transform',`translate(${camera.x} ${camera.y}) scale(${camera.zoom})`);
+  }
   function draw(){
     if(destroyed)return;
     svg.replaceChildren();
@@ -297,7 +339,7 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
     lastCoverage=current.coverage;
     svg.setAttribute('aria-label',`${model.title||'Scientific graph'}; ${current.coverage.scope} view showing ${current.coverage.rendered_nodes} nodes and ${current.coverage.rendered_edges} edges of ${current.coverage.total_nodes} nodes and ${current.coverage.total_edges} edges`);
     const group=el(document,'g',{transform:`translate(${camera.x} ${camera.y}) scale(${camera.zoom})`});
-    svg.appendChild(group);
+    svg.appendChild(group);cameraLayer=group;
     if(selected?.kind==='node' && (!cachedTrace || cachedTrace.id!==selected.id || cachedTrace.context===focusOnly)) {
       cachedTrace={id:selected.id,context:!focusOnly,value:traceValidated(model,selected.id,{context:!focusOnly})};
     }
@@ -307,25 +349,8 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
     const edgeLayer=el(document,'g',{'data-layer':'edges'});
     for(const edge of current.edges){const a=byId.get(edge.source),b=byId.get(edge.target);if(!a||!b)continue;
       const active=selected?.kind==='edge'&&selected.id===edge.id;
-      const path=el(document,'g',{'data-edge-id':edge.id,'data-overlay-status':model.overlays.edges[edge.id]?.status??'unavailable',role:'button',tabindex:'0',
-        'aria-label':`Edge ${edge.label||edge.id}: ${edge.source} ${edge.directed?'to':'associated with'} ${edge.target}`,
-        class:`pah-ig-edge${active?' is-selected':''}${hasTrace&&!trace.edges.has(edge.id)?' is-dimmed':''}`});
-      const loop=edge.source===edge.target || (a.x===b.x&&a.y===b.y);
-      const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1;
-      const ux=loop?0:dx/len,uy=loop?1:dy/len;
-      // Directional endpoint and arrowhead reflect the actual drawn relation,
-      // not a blanket down-arrow that would falsely reverse upward links.
-      const start={x:a.x+ux*28,y:a.y+uy*28};
-      const end=loop?{x:a.x,y:a.y-23}:{x:b.x-ux*28,y:b.y-uy*28};
-      const d=loop
-        ? `M ${a.x} ${a.y-23} C ${a.x-55} ${a.y-85}, ${a.x+55} ${a.y-85}, ${a.x} ${a.y-23}`
-        : `M ${start.x} ${start.y} C ${start.x} ${(start.y+end.y)/2}, ${end.x} ${(start.y+end.y)/2}, ${end.x} ${end.y}`;
-      path.appendChild(el(document,'path',{d,fill:'none',class:'pah-ig-edge-line'}));
-      if(edge.directed) {
-        const bx=end.x-ux*10,by=end.y-uy*10;
-        path.appendChild(el(document,'polygon',{points:`${end.x},${end.y} ${bx-uy*5},${by+ux*5} ${bx+uy*5},${by-ux*5}`,class:'pah-ig-arrow-head'}));
-      }
-      path.appendChild(el(document,'title',{},edge.label||edge.id));
+      const path=graphEdgeElement(document,edge,a,b,model.overlays.edges[edge.id]?.status??'unavailable',
+        {active,dimmed:hasTrace&&!trace.edges.has(edge.id)});
       const choose=()=>{if(current.summary_ids)return;select('edge',edge.id);};
       path.addEventListener('click',event=>{event.stopPropagation?.();choose();});
       path.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault?.();choose();}});
@@ -336,14 +361,7 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
     for(const node of current.nodes){const p=positions.get(node.id);if(!p)continue;
       const active=selected?.kind==='node' && selected.id===node.id;
       const status=model.overlays.nodes[node.id]?.status ?? 'unavailable';
-      const button=el(document,'g',{transform:`translate(${p.x} ${p.y})`,role:'button',tabindex:'0',
-        'data-node-id':node.id,'data-overlay-status':status,
-        'aria-label':`Node ${node.label}; ${node.group}; analysis ${status}`,
-        class:`pah-ig-node${active?' is-selected':''}${hasTrace&&!trace.nodes.has(node.id)?' is-dimmed':''}`});
-      button.appendChild(el(document,'rect',{x:-82,y:-23,width:164,height:46,rx:8,class:'pah-ig-node-bg'}));
-      button.appendChild(el(document,'text',{'text-anchor':'middle',y:5,class:'pah-ig-node-label'},
-        node.label.length>25?node.label.slice(0,22)+'…':node.label));
-      button.appendChild(el(document,'title',{},`${node.id} (${node.kind||node.group})`));
+      const button=graphNodeElement(document,node,p,status,{active,dimmed:hasTrace&&!trace.nodes.has(node.id)});
       const choose=()=>{
         if(current.summary_ids){if(current.automaticOverview||manualOverview){groupFocus=node.group;groupPage=0;manualOverview=false;selected=null;fit();}return;}
         select('node',node.id);
@@ -365,7 +383,7 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
     if(!number(factor)||factor<=0||!number(anchorX)||!number(anchorY)) fail('Invalid zoom argument');
     const next=Math.max(.025,Math.min(6,camera.zoom*factor)),ratio=next/camera.zoom;
     camera.x=anchorX-(anchorX-camera.x)*ratio;camera.y=anchorY-(anchorY-camera.y)*ratio;
-    camera.zoom=next;draw();notifyViewport();}
+    camera.zoom=next;applyCamera();notifyViewport();}
   function select(kind,id,{recenter=false}={}){
     if(destroyed)return false;
     const known=ids();if(!['node','edge'].includes(kind)||!known[`${kind}s`].has(id))return false;
@@ -424,13 +442,13 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
   svg.addEventListener('pointerdown',event=>{if(event.button!==0 || event.target?.closest?.('.pah-ig-node, .pah-ig-edge'))return;
     dragging={pointer:event.pointerId,last:svgPoint(event)};svg.setPointerCapture?.(event.pointerId);});
   svg.addEventListener('pointermove',event=>{if(!dragging||dragging.pointer!==event.pointerId)return;
-    const next=svgPoint(event);camera.x+=next.x-dragging.last.x;camera.y+=next.y-dragging.last.y;dragging.last=next;draw();notifyViewport();});
+    const next=svgPoint(event);camera.x+=next.x-dragging.last.x;camera.y+=next.y-dragging.last.y;dragging.last=next;applyCamera();notifyViewport();});
   ['pointerup','pointercancel','lostpointercapture'].forEach(name=>svg.addEventListener(name,()=>{dragging=null;}));
   svg.addEventListener('keydown',event=>{
     if(event.target!==svg)return;
     if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key)){
       event.preventDefault?.();camera.x+=event.key==='ArrowLeft'?45:event.key==='ArrowRight'?-45:0;
-      camera.y+=event.key==='ArrowUp'?45:event.key==='ArrowDown'?-45:0;draw();notifyViewport();}
+      camera.y+=event.key==='ArrowUp'?45:event.key==='ArrowDown'?-45:0;applyCamera();notifyViewport();}
   });
   fit();
   return {
@@ -469,7 +487,7 @@ export function mountInteractiveGraph(container,input,{document=container?.owner
       if(!same || !preserveSelection || !(selected && ids()[`${selected.kind}s`].has(selected.id)))selected=null;
       svg.setAttribute('aria-label',model.title||'Interactive scientific graph');fit();
     },
-    destroy(){if(destroyed)return;destroyed=true;dragging=null;container.replaceChildren();}
+    destroy(){if(destroyed)return;destroyed=true;dragging=null;cameraLayer=null;container.replaceChildren();}
   };
 }
 
@@ -518,6 +536,116 @@ export function exportInteractiveGraphSVG(viewer) {
   return new win.XMLSerializer().serializeToString(outer);
 }
 
+// The full supplied-view export uses the shared geometry and a neutral,
+// self-contained presentation. No CSS/network dependency or user CSS injection.
+const exportStyle = `
+.pah-ig-node-bg { fill:#fff; stroke:#91a7bf; stroke-width:1.6; }
+.pah-ig-node-label { fill:#193657; font:12px system-ui,sans-serif; }
+.pah-ig-edge-line { stroke:#748da8; stroke-width:2; }
+.pah-ig-arrow-head { fill:#748da8; }
+[data-overlay-status="insufficient_support"] .pah-ig-node-bg { stroke-dasharray:5 4; }
+`;
+function requireNotAborted(signal){
+  if(signal?.aborted){const error=new Error('Graph export cancelled');error.name='AbortError';throw error;}
+}
+
+/** Generate a vector overview of EVERY supplied record, independent of the
+ * current camera, page, and trace. The source coverage may still be partial.
+ * Layout and validation are synchronous; DOM generation yields between batches.
+ * No data is fetched and no mounted graph state is mutated.
+ */
+export async function exportSuppliedGraphSVG(input,{
+  document:doc=globalThis.document, width=1600,height=1000, batchSize=256,
+  signal,onProgress=()=>{},yieldControl=()=>new Promise(resolve=>setTimeout(resolve,0))
+}={}) {
+  if(!doc?.createElementNS || !doc.defaultView?.XMLSerializer)fail('SVG export requires a browser document');
+  if(!Number.isSafeInteger(width)||width<=0||!Number.isSafeInteger(height)||height<=0||!Number.isSafeInteger(height+64))fail('Invalid SVG export dimensions');
+  if(!Number.isSafeInteger(batchSize)||batchSize<=0||typeof onProgress!=='function'||typeof yieldControl!=='function')fail('Invalid export batching options');
+  requireNotAborted(signal);
+  const serializer=new doc.defaultView.XMLSerializer();
+  const model=validateInteractiveGraphView(input),positions=layoutValidated(model),area=bounds(positions);
+  // Extra vertical room for self-loops. Very large finite recorded coordinates
+  // can overflow SVG geometry: fail explicitly instead of emitting invalid XML.
+  area.top-=20;
+  const w=area.right-area.left,h=area.bottom-area.top;
+  if(![area.left,area.top,w,h].every(number)||w<=0||h<=0)fail('Graph geometry cannot be represented in SVG');
+  const outer=el(doc,'svg',{viewBox:`0 0 ${width} ${height+64}`,width,height:height+64});
+  outer.appendChild(el(doc,'title',{},model.title||'Supplied graph'));
+  outer.appendChild(el(doc,'desc',{},JSON.stringify({view_id:model.view_id,source_revision:model.source_revision,
+    graph_role:model.graph_role,export_scope:'supplied_graph',coverage:model.display.coverage,
+    supplied_nodes:model.nodes.length,supplied_edges:model.edges.length,layout:model.display.layout,
+    presentation:'neutral_full_supplied_layout',label_policy:'abbreviated visible labels; full labels in titles; metric values in supplied JSON'})));
+  outer.appendChild(el(doc,'style',{},exportStyle));
+  outer.appendChild(el(doc,'rect',{width,height:height+64,fill:'#ffffff'}));
+  const inner=el(doc,'svg',{width,height,viewBox:`${area.left} ${area.top} ${w} ${h}`,overflow:'hidden'});
+  inner.appendChild(el(doc,'rect',{x:area.left,y:area.top,width:w,height:h,fill:'#f5f8fc'}));
+  outer.appendChild(inner);
+  const edgeLayer=el(doc,'g',{'data-layer':'edges'}),nodeLayer=el(doc,'g',{'data-layer':'nodes'});
+  inner.appendChild(edgeLayer);inner.appendChild(nodeLayer);
+  const total=model.edges.length+model.nodes.length;
+  let completed=0;
+  const progress=()=>onProgress({completed,total});
+  progress();
+  async function appendBatches(items,layer,make){
+    for(let i=0;i<items.length;i+=batchSize){
+      requireNotAborted(signal);
+      const end=Math.min(i+batchSize,items.length);
+      for(let j=i;j<end;j++){
+        const item=make(items[j]);item.removeAttribute('role');item.removeAttribute('tabindex');layer.appendChild(item);
+      }
+      completed+=end-i;progress();requireNotAborted(signal);
+      if(completed<total){await yieldControl();requireNotAborted(signal);}
+    }
+  }
+  await appendBatches(model.edges,edgeLayer,edge=>graphEdgeElement(doc,edge,positions.get(edge.source),positions.get(edge.target),model.overlays.edges[edge.id]?.status??'unavailable'));
+  await appendBatches(model.nodes,nodeLayer,node=>graphNodeElement(doc,node,positions.get(node.id),model.overlays.nodes[node.id]?.status??'unavailable'));
+  requireNotAborted(signal);
+  const c=model.display.coverage;
+  outer.appendChild(el(doc,'text',{x:10,y:height+18,fill:'#193657','font-size':12,'font-family':'system-ui,sans-serif'},
+    `Supplied graph · ${c.scope} · ${model.nodes.length}/${c.total_nodes} nodes; ${model.edges.length}/${c.total_edges} edges`));
+  outer.appendChild(el(doc,'text',{x:10,y:height+36,fill:'#193657','font-size':11,'font-family':'system-ui,sans-serif'},
+    'All supplied records; not necessarily the entire owner source. Vector layout; zoom to inspect.'));
+  outer.appendChild(el(doc,'text',{x:10,y:height+52,fill:'#193657','font-size':11,'font-family':'system-ui,sans-serif'},
+    'Full labels and revision in SVG metadata; metric values in supplied JSON.'));
+  return serializer.serializeToString(outer);
+}
+
+/** Rasterize the same styled viewport SVG, including its visible coverage note.
+ * Pixel dimensions are explicit. Browser allocation/encoding failure is an
+ * error, never silently downscaled or returned as a successful blank image.
+ */
+export async function exportInteractiveGraphPNG(viewer,{scale=1,signal}={}){
+  if(!number(scale)||scale<=0)fail('Invalid PNG scale');
+  requireNotAborted(signal);
+  const doc=viewer.svg.ownerDocument,win=doc.defaultView;
+  const [, ,w,h]=viewer.svg.getAttribute('viewBox').split(/\s+/).map(Number);
+  const width=Math.round(w*scale),height=Math.round((h+48)*scale);
+  if(!Number.isSafeInteger(width)||width<=0||!Number.isSafeInteger(height)||height<=0)fail('Invalid PNG pixel dimensions');
+  const svg=exportInteractiveGraphSVG(viewer);
+  const canvas=doc.createElement('canvas');canvas.width=width;canvas.height=height;
+  const context=canvas.getContext('2d');
+  if(canvas.width!==width||canvas.height!==height||!context)fail('Browser cannot allocate requested PNG dimensions');
+  const url=win.URL.createObjectURL(new win.Blob([svg],{type:'image/svg+xml;charset=utf-8'}));
+  try{
+    const image=new win.Image();
+    await new Promise((resolve,reject)=>{
+      const cleanup=()=>{image.onload=null;image.onerror=null;signal?.removeEventListener('abort',abort);};
+      const abort=()=>{cleanup();image.src='';try{requireNotAborted(signal);}catch(error){reject(error);}};
+      image.onload=()=>{cleanup();resolve();};
+      image.onerror=()=>{cleanup();reject(new Error('Browser could not decode graph SVG'));};
+      signal?.addEventListener('abort',abort,{once:true});
+      if(signal?.aborted){abort();return;}image.src=url;
+    });
+    requireNotAborted(signal);
+    context.drawImage(image,0,0,width,height);
+    // An oversized canvas can expose a context but fail to allocate backing
+    // pixels. The opaque white footer makes a blank render detectable.
+    if(context.getImageData(width-1,height-1,1,1).data[3]===0)fail('Browser returned an unrendered PNG canvas');
+    const blob=await new Promise((resolve,reject)=>canvas.toBlob(value=>value&&value.size>0?resolve(value):reject(new Error('Browser could not encode graph PNG')),'image/png'));
+    requireNotAborted(signal);return blob;
+  }finally{win.URL.revokeObjectURL(url);canvas.width=0;canvas.height=0;}
+}
+
 /** Opt-in workbench. The old bare viewer API and DOM remain unchanged.
  * Move the SAME live workbench into a local blank popup, preserving callbacks,
  * camera, current page and selection. No new scientific application is launched.
@@ -536,20 +664,23 @@ export function mountInteractiveGraphWorkbench(container,input,{
   const graph=make('div');graph.className='pah-ig-stage';
   shell.append(toolbar,status,graph);
   let popup=null,closed=false,viewer,fullscreenButton,detachButton,previousButton,nextButton,traceButton;
-  let lastFrame=null,errorText='';
+  let lastFrame=null,errorText='',exportProgress='',exportController=null,cancelExportButton=null;
+  const exportButtons=[];
   const report=error=>{errorText=error instanceof Error?error.message:String(error);refresh();onError(error);};
   function refresh(){
     if(!viewer || closed)return;
     const c=viewer.coverage, owner=shell.ownerDocument;
     const page=c.page_count?` · page ${c.page_index+1}/${c.page_count}`:'';
     const edges=c.edge_page_count>1?` · edge page ${c.edge_page_index+1}/${c.edge_page_count}`:'';
-    status.textContent=`${viewer.viewDescription} · ${c.scope} · frame ${c.rendered_nodes}/${c.total_nodes} nodes, ${c.rendered_edges}/${c.total_edges} edges${page}${edges} · ${Math.round(viewer.camera.zoom*100)}%${errorText?' · '+errorText:''}`;
+    status.textContent=`${viewer.viewDescription} · ${c.scope} · frame ${c.rendered_nodes}/${c.total_nodes} nodes, ${c.rendered_edges}/${c.total_edges} edges${page}${edges} · ${Math.round(viewer.camera.zoom*100)}%${exportProgress?' · '+exportProgress:''}${errorText?' · '+errorText:''}`;
+    for(const button of exportButtons)button.disabled=Boolean(exportController);
+    if(cancelExportButton)cancelExportButton.disabled=!exportController;
     previousButton.disabled=!(c.page_index>0 || c.edge_page_index>0);
     nextButton.disabled=!((c.page_index??0)+1<(c.page_count??1)||(c.edge_page_index??0)+1<(c.edge_page_count??1));
     traceButton.disabled=viewer.selection?.kind!=='node';traceButton.setAttribute('aria-pressed',String(viewer.focusOnly));
     fullscreenButton.textContent=owner.fullscreenElement===shell?'Exit fullscreen':'Fullscreen';
     fullscreenButton.disabled=owner.fullscreenElement!==shell && (!owner.fullscreenEnabled || !shell.requestFullscreen);
-    if(detachButton){detachButton.textContent=popup?'Return to page':'Open new window';detachButton.disabled=Boolean(owner.fullscreenElement);}
+    if(detachButton){detachButton.textContent=popup?'Return to page':'Open new window';detachButton.disabled=Boolean(owner.fullscreenElement)||Boolean(exportController);}
   }
   function action(label,fn){const button=make('button',label);button.type='button';
     button.addEventListener('click',()=>{errorText='';try{const result=fn();if(result?.then)result.then(refresh,report);else refresh();}catch(error){report(error);}});
@@ -562,6 +693,7 @@ export function mountInteractiveGraphWorkbench(container,input,{
     return owner.fullscreenElement===shell?owner.exitFullscreen():shell.requestFullscreen();});
   function restore({close=true}={}){
     if(!popup)return;
+    exportController?.abort();
     const old=popup;popup=null;
     try{old.document.removeEventListener('fullscreenchange',refresh);old.removeEventListener('pagehide',onPopupHide);}catch{/* window may have navigated */}
     if(!closed){container.appendChild(shell);refresh();detachButton?.focus();}
@@ -570,7 +702,7 @@ export function mountInteractiveGraphWorkbench(container,input,{
   function onPopupHide(){restore({close:false});}
   function onOpenerFocus(){if(popup?.closed)restore({close:false});}
   function detach(){
-    if(closed || !allowDetach)return false;
+    if(closed || !allowDetach || exportController)return false;
     if(shell.ownerDocument.fullscreenElement)fail('Exit fullscreen before moving the viewer');
     if(popup){restore();return true;}
     const css=new URL('./interactive_graph_view.css',import.meta.url);
@@ -601,9 +733,22 @@ export function mountInteractiveGraphWorkbench(container,input,{
     const link=owner.createElement('a');link.href=url;link.download=name;
     owner.body.appendChild(link);try{link.click();}finally{link.remove();browser.setTimeout(()=>browser.URL.revokeObjectURL(url),1000);}
   }
+  async function runExport(label,produce,type,name){
+    if(closed||exportController)return;
+    const controller=new AbortController();exportController=controller;exportProgress=label;refresh();
+    try{
+      const content=await produce(controller.signal,({completed,total})=>{exportProgress=`${label}: ${completed}/${total} records`;refresh();});
+      requireNotAborted(controller.signal);
+      if(!closed)download(content,type,name);
+    }catch(error){if(error?.name!=='AbortError')throw error;if(!closed)errorText='Export cancelled';}
+    finally{exportController=null;exportProgress='';refresh();}
+  }
   if(allowExport){
-    action('Export viewport SVG',()=>download(exportInteractiveGraphSVG(viewer),'image/svg+xml','graph-viewport.svg'));
-    action('Export supplied graph JSON',()=>download(JSON.stringify(viewer.snapshot(),null,2),'application/json','graph-supplied-view.json'));
+    exportButtons.push(action('Export viewport SVG',()=>download(exportInteractiveGraphSVG(viewer),'image/svg+xml','graph-viewport.svg')));
+    exportButtons.push(action('Export viewport PNG',()=>runExport('Generating viewport PNG',signal=>exportInteractiveGraphPNG(viewer,{signal}),'image/png','graph-viewport.png')));
+    exportButtons.push(action('Export supplied graph SVG',()=>runExport('Generating supplied graph SVG',(signal,onProgress)=>exportSuppliedGraphSVG(viewer.snapshot(),{document:shell.ownerDocument,signal,onProgress}),'image/svg+xml','graph-supplied-view.svg')));
+    exportButtons.push(action('Export supplied graph JSON',()=>download(JSON.stringify(viewer.snapshot(),null,2),'application/json','graph-supplied-view.json')));
+    cancelExportButton=action('Cancel export',()=>exportController?.abort());
   }
   const {onViewportChange=()=>{},onSelect=()=>{},...mountOptions}=options;
   // Validate and mount before replacing existing consumer content.
@@ -612,7 +757,7 @@ export function mountInteractiveGraphWorkbench(container,input,{
   },onSelect:event=>{refresh();onSelect(event);}});
   container.replaceChildren(shell);
   doc.addEventListener('fullscreenchange',refresh);
-  const destroy=()=>{if(closed)return;closed=true;restore();doc.removeEventListener('fullscreenchange',refresh);
+  const destroy=()=>{if(closed)return;closed=true;exportController?.abort();restore();doc.removeEventListener('fullscreenchange',refresh);
     win.removeEventListener('pagehide',destroy);win.removeEventListener('focus',onOpenerFocus);viewer.destroy();shell.remove();};
   win.addEventListener('pagehide',destroy);win.addEventListener('focus',onOpenerFocus);
   refresh();if(lastFrame)onViewportChange(lastFrame);

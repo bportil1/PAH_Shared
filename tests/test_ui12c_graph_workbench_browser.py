@@ -114,3 +114,49 @@ def test_detached_same_live_view_and_restore(local_browser):
     assert page.get_by_role('button', name='Export viewport SVG').count() == 0
     page.evaluate('workbench.destroy()')
     assert page.locator('#root > section').count() == 0
+
+
+def test_complete_supplied_svg_and_viewport_png(local_browser):
+    import struct
+
+    page = local_browser
+    page.evaluate("workbench.viewer.select('node','n509',{recenter:true})")
+    before = page.evaluate('({camera:workbench.viewer.camera,coverage:workbench.viewer.coverage,selection:workbench.viewer.selection})')
+    with page.expect_download() as info:
+        page.get_by_role('button', name='Export supplied graph SVG').click()
+    svg = ET.parse(info.value.path()).getroot()
+    ns = {'s': 'http://www.w3.org/2000/svg'}
+    desc = json.loads(svg.find('s:desc', ns).text)
+    assert desc['export_scope'] == 'supplied_graph'
+    assert desc['coverage']['scope'] == 'exhaustive'
+    assert desc['supplied_nodes'] == 510
+    assert len(svg.findall('.//s:g[@data-node-id]', ns)) == 510
+    assert len(svg.findall('.//s:g[@data-edge-id]', ns)) == 1
+    assert svg.find('.//s:g[@data-node-id="n509"]', ns) is not None
+    assert not svg.findall('.//s:script', ns)
+    with page.expect_download() as info:
+        page.get_by_role('button', name='Export viewport PNG').click()
+    png = Path(info.value.path()).read_bytes()
+    assert png[:8] == b'\x89PNG\r\n\x1a\n'
+    assert png[12:16] == b'IHDR'
+    assert struct.unpack('>II', png[16:24]) == (1000, 628)
+    assert page.evaluate('({camera:workbench.viewer.camera,coverage:workbench.viewer.coverage,selection:workbench.viewer.selection})') == before
+    assert page.evaluate('errors') == []
+    assert page.get_by_role('button', name='Cancel export').is_disabled()
+
+
+def test_supplied_svg_cancellation_and_export_policy(local_browser):
+    page = local_browser
+    result = page.evaluate('''async()=>{
+      const {exportSuppliedGraphSVG}=await import('./interactive_graph_view.mjs');
+      const controller=new AbortController();let progress=[];
+      try {await exportSuppliedGraphSVG(workbench.viewer.snapshot(),{
+        document,signal:controller.signal,batchSize:10,
+        onProgress:p=>{progress.push(p.completed);if(p.completed===1)controller.abort();}
+      });return {success:true};}
+      catch(error){return {name:error.name,progress};}
+    }''')
+    assert result == {'name': 'AbortError', 'progress': [0, 1]}
+    page.evaluate('workbench.destroy(); mount({allowExport:false,allowDetach:false})')
+    for label in ('Export supplied graph SVG', 'Export viewport PNG', 'Cancel export'):
+        assert page.get_by_role('button', name=label).count() == 0

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   InteractiveGraphContractError,validateInteractiveGraphView,interactiveGraphLayout,
-  interactiveGraphTrace,interactiveLayerOverview,interactiveGraphRows,mountInteractiveGraph,mountInteractiveGraphWorkbench
+  interactiveGraphTrace,interactiveLayerOverview,interactiveGraphRows,mountInteractiveGraph,mountInteractiveGraphWorkbench,exportSuppliedGraphSVG,exportInteractiveGraphPNG
 } from '../src/pah_shared/static/interactive_graph_view.mjs';
 
 function example() {
@@ -22,6 +22,7 @@ class FakeElement {
   constructor(name,document){this.name=name;this.ownerDocument=document;this.attrs={};this.children=[];this.listeners={};this.text='';this.parent=null;this.style={};}
   setAttribute(name,value){this.attrs[name]=String(value);}
   getAttribute(name){return this.attrs[name]??null;}
+  removeAttribute(name){delete this.attrs[name];}
   appendChild(child){this.children.push(child);child.parent=this;return child;}
   replaceChildren(...children){this.children=children;for(const child of children)child.parent=this;}
   addEventListener(name,fn){(this.listeners[name]??=[]).push(fn);}
@@ -291,4 +292,111 @@ test('opt-in workbench exposes controls and retains owner callback and bare view
   button('Trace sources').fire('click');assert.equal(button('Trace sources').getAttribute('aria-pressed'),'true');
   button('Overview').fire('click');assert.ok(button('Trace sources').disabled);
   workbench.destroy();assert.equal(root.children.length,0);assert.equal(listeners.size,0);
+});
+
+// A fake serializer exposes the generated SVG tree for structural assertions.
+// Real XML serialization, image decoding, and downloads are browser gates.
+function exportDocument(){
+  const doc={defaultView:{XMLSerializer:class{serializeToString(root){return root;}}},
+    createElementNS(_ns,name){return new FakeElement(name,doc);}};
+  return doc;
+}
+test('supplied SVG includes every record, original identity, mixed direction, scope and full labels',async()=>{
+  const input=example();input.nodes[0].label='Long source label <script> literal text & value';
+  input.display.coverage={scope:'sampled',total_nodes:700,total_edges:900,seed:7};
+  const {viewer}=mount(input);viewer.overview();const frame=viewer.coverage,camera=viewer.camera;
+  const progress=[];let yields=0;
+  const root=await exportSuppliedGraphSVG(viewer.snapshot(),{document:exportDocument(),batchSize:2,
+    onProgress:p=>progress.push(p),yieldControl:async()=>{yields++;}});
+  const metadata=JSON.parse(gather(root,n=>n.name==='desc')[0].textContent);
+  assert.equal(metadata.export_scope,'supplied_graph');assert.equal(metadata.coverage.scope,'sampled');
+  assert.equal(metadata.coverage.total_nodes,700);assert.equal(metadata.coverage.seed,7);
+  assert.equal(metadata.source_revision,input.source_revision);assert.equal(metadata.supplied_nodes,3);assert.equal(metadata.supplied_edges,2);
+  assert.deepEqual(gather(root,n=>n.attrs['data-node-id']).map(n=>n.attrs['data-node-id']),['root','child','other']);
+  assert.equal(gather(root,n=>n.attrs['data-edge-id']).length,2);assert.equal(gather(root,n=>n.name==='polygon').length,1);
+  assert.equal(gather(root,n=>n.name==='script').length,0);
+  assert.equal(gather(root,n=>n.attrs.role||n.attrs.tabindex).length,0);
+  assert.match(gather(byNode(root,'root'),n=>n.name==='title')[0].textContent,/Long source label <script>/);
+  assert.equal(byNode(root,'child').attrs['data-overlay-status'],'measured');
+  assert.deepEqual(progress.map(p=>p.completed),[0,2,4,5]);assert.equal(yields,2);
+  assert.deepEqual(viewer.coverage,frame);assert.deepEqual(viewer.camera,camera);
+});
+test('supplied SVG retains all large graph records and freezes validated source during batches',async()=>{
+  const input=example();input.nodes=Array.from({length:5101},(_,i)=>({id:`n${i}`,group:`group-${i%200}`}));
+  input.edges=Array.from({length:15101},(_,i)=>({id:`e${i}`,source:`n${i%5101}`,target:`n${(i+1)%5101}`,directed:false}));
+  input.overlays={};input.display.coverage={scope:'exhaustive',total_nodes:5101,total_edges:15101};
+  let yields=0,last;
+  const root=await exportSuppliedGraphSVG(input,{document:exportDocument(),batchSize:257,
+    yieldControl:async()=>{if(++yields===1){input.nodes.pop();input.edges.pop();input.source_revision='changed';}},onProgress:p=>last=p});
+  assert.deepEqual(last,{completed:20202,total:20202});assert.ok(yields>50);
+  assert.equal(gather(root,n=>n.attrs['data-node-id']).length,5101);
+  assert.equal(gather(root,n=>n.attrs['data-edge-id']).length,15101);
+  assert.ok(byEdge(root,'e15100'));assert.ok(byNode(root,'n5100'));
+  assert.equal(JSON.parse(gather(root,n=>n.name==='desc')[0].textContent).source_revision,'sha256:original');
+});
+test('supplied export rejects invalid options and cancels without returning partial SVG',async()=>{
+  const document=exportDocument(),controller=new AbortController();let yields=0;
+  await assert.rejects(exportSuppliedGraphSVG(example(),{document,batchSize:0}),InteractiveGraphContractError);
+  await assert.rejects(exportSuppliedGraphSVG(example(),{document,width:0}),InteractiveGraphContractError);
+  await assert.rejects(exportSuppliedGraphSVG(example(),{document,signal:controller.signal,batchSize:1,
+    yieldControl:async()=>{yields++;controller.abort();}}),{name:'AbortError'});
+  assert.equal(yields,1);
+  await assert.rejects(exportSuppliedGraphSVG(example(),{document,signal:controller.signal}),{name:'AbortError'});
+  await assert.rejects(exportInteractiveGraphPNG(null,{scale:0}),InteractiveGraphContractError);
+  await assert.rejects(exportInteractiveGraphPNG(null,{signal:controller.signal}),{name:'AbortError'});
+});
+test('empty supplied graph has explicit zero coverage and recorded geometry is preserved',async()=>{
+  const document=exportDocument(),input=example();input.nodes=[];input.edges=[];input.overlays={};
+  input.display.coverage={scope:'exhaustive',total_nodes:0,total_edges:0};
+  const empty=await exportSuppliedGraphSVG(input,{document});
+  assert.equal(JSON.parse(gather(empty,n=>n.name==='desc')[0].textContent).supplied_nodes,0);
+  const recorded=example();recorded.display.layout='recorded';recorded.nodes.forEach((n,i)=>n.position={x:-100+i*500,y:100-i*90});
+  const svg=await exportSuppliedGraphSVG(recorded,{document});
+  assert.equal(byNode(svg,'root').attrs.transform,'translate(-100 100)');
+  assert.equal(byNode(svg,'other').attrs.transform,'translate(900 -80)');
+});
+test('pan and zoom preserve mounted frame DOM and focusable identities',()=>{
+  const {viewer,root}=mount();const node=byNode(root,'child'),edge=byEdge(root,'association'),group=root.children[0].children[0];
+  const start=group.attrs.transform;viewer.zoom(1.2);
+  assert.notEqual(group.attrs.transform,start);assert.equal(byNode(root,'child'),node);assert.equal(byEdge(root,'association'),edge);
+  root.children[0].fire('keydown',{key:'ArrowLeft'});assert.equal(byNode(root,'child'),node);
+  root.children[0].fire('pointerdown',{pointerId:2});root.children[0].fire('pointermove',{pointerId:2,clientX:20});
+  assert.equal(byNode(root,'child'),node);
+  viewer.overview();assert.notEqual(root.children[0].children[0],group);
+});
+
+// Exercise the PNG pipeline with controlled browser primitives; actual PNG
+// pixels and native downloads are separately covered by the browser fixture.
+function rasterFixture({decodeError=false,emptyCanvas=false,encodeError=false}={}){
+  let revoked=0,draws=0,canvas,encoding;
+  function make(name,doc){
+    const n=new FakeElement(name,doc);n.style={setProperty(){}};
+    n.querySelectorAll=()=>gather(n,()=>true).slice(1);
+    n.cloneNode=()=>{const copy=make(name,doc);copy.attrs={...n.attrs};copy.text=n.text;
+      n.children.forEach(child=>copy.appendChild(child.cloneNode(true)));return copy;};
+    return n;
+  }
+  const win={XMLSerializer:class{serializeToString(){return '<svg/>'; }},Blob,
+    URL:{createObjectURL(){return 'blob:test';},revokeObjectURL(url){assert.equal(url,'blob:test');revoked++;}},
+    getComputedStyle(){return {backgroundColor:'#fff',getPropertyValue(){return '';}};},
+    Image:class{set src(value){if(value)queueMicrotask(()=>decodeError?this.onerror?.():this.onload?.());}}};
+  const doc={defaultView:win,createElementNS(_ns,name){return make(name,doc);},createElement(name){assert.equal(name,'canvas');
+    canvas={width:0,height:0,getContext(){return {drawImage(_image,x,y,w,h){draws++;assert.deepEqual([x,y,w,h],[0,0,canvas.width,canvas.height]);},
+      getImageData(){return {data:[255,255,255,emptyCanvas?0:255]};}};},
+      toBlob(callback,type){encoding=[canvas.width,canvas.height,type];callback(encodeError?null:new Blob(['mock'],{type}));}};return canvas;}};
+  const root=make('div',doc),viewer=mountInteractiveGraph(root,example(),{document:doc});
+  return {viewer,get state(){return {revoked,draws,encoding,width:canvas?.width,height:canvas?.height};}};
+}
+test('PNG pipeline preserves requested dimensions, releases URL and canvas on success',async()=>{
+  const f=rasterFixture(),blob=await exportInteractiveGraphPNG(f.viewer,{scale:2});
+  assert.equal(blob.type,'image/png');assert.deepEqual(f.state,{revoked:1,draws:1,encoding:[2000,1256,'image/png'],width:0,height:0});
+});
+test('PNG pipeline reports decoding, blank canvas, encoding and cancellation instead of exporting partial data',async()=>{
+  for(const [options,message] of [[{decodeError:true},/decode/],[{emptyCanvas:true},/unrendered/],[{encodeError:true},/encode/]]){
+    const f=rasterFixture(options);await assert.rejects(exportInteractiveGraphPNG(f.viewer),message);
+    assert.equal(f.state.revoked,1);assert.equal(f.state.width,0);assert.equal(f.state.height,0);
+  }
+  const f=rasterFixture(),controller=new AbortController();
+  const promise=exportInteractiveGraphPNG(f.viewer,{signal:controller.signal});controller.abort();
+  await assert.rejects(promise,{name:'AbortError'});assert.equal(f.state.revoked,1);assert.equal(f.state.draws,0);
 });

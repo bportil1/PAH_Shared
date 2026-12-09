@@ -95,10 +95,36 @@ are local downloads following explicit user input. `allowExport` and `allowDetac
 control exposure, not access authorization: the owner is responsible for the data
 it supplies to the browser and for applicable access/export policies.
 
-Large sources still use explicitly labelled frame budgets and page navigation;
-there is no total node/edge count cap or per-overlay metric-count cap. This is
-not yet a progressive/chunked all-source renderer. PNG, complete-graph graphical
-export, and owner-specific detached inspectors require further parity work.
+**Additional graphical exports (UI-12D):** `Export viewport PNG` rasterizes the
+same styled viewport SVG and visible coverage note at its normal pixel dimensions.
+`exportInteractiveGraphPNG(viewer, {scale, signal})` returns a PNG Blob; scale
+changes the requested output dimensions, never the graph coverage. Browser
+allocation, decoding or encoding failures are reported, not silently downscaled.
+PNG does not retain the SVG description metadata; use SVG or JSON for provenance.
+`Export supplied graph SVG` renders every supplied node and edge in the complete
+supplied layout, independent of the current page/camera/selection. This uses a
+neutral, self-contained vector style; visible labels are abbreviated as in the
+viewer, full labels remain in node titles, and metric values remain in JSON.
+The SVG description and footer distinguish supplied counts from owner-source
+counts and preserve the original coverage scope and revision. A sampled/filtered
+source cannot become exhaustive through export. Whole-supplied SVG is not a
+pixel-sized PNG and does not fetch unseen records. Zoom in on large vector files.
+
+For owner-controlled use, `await exportSuppliedGraphSVG(input, {document,
+width, height, batchSize, signal, onProgress})` returns SVG text. Progress counts
+completed supplied nodes and edges; `batchSize` controls work between event-loop
+yields, not graph acceptance. The export freezes its validated input at start,
+can be cancelled, and never returns a partial file on cancellation. Toolbar
+exports are explicitly triggered; ongoing exports disable other export buttons
+and can be cancelled or are aborted on workbench destruction/window return.
+
+Large sources still use explicitly labelled live frame budgets and page navigation;
+there is no total node/edge count cap or per-overlay metric-count cap. Pan and zoom
+now update the camera transform rather than rebuild the live frame. The complete
+SVG export builds its DOM in batches; input validation, layout, final XML
+serialization and raster encoding still have synchronous/browser-dependent work.
+This is not yet progressive/chunked all-source interactive rendering. Whole-graph
+PNG/tiling and owner-specific detached inspectors require further parity work.
 
 ## 6. Integrating with existing applications
 
