@@ -16,6 +16,8 @@ from .matrix_transform import (
     matrix_transformation_plan, extract_transformed_matrix,
 )
 
+from .matrix_inspector import MATRIX_COLUMN_PROFILE_SCHEMA, matrix_column_profile
+
 __version__ = "0.4.0"
 TABLE_CONTRACT_VERSION = "1.0"
 
@@ -25,7 +27,7 @@ def static_asset(name: str):
 
     Use importlib.resources.as_file(...) when an actual filesystem path is needed.
     """
-    if name not in {"table_view.mjs", "table_component.mjs", "table_exports.mjs", "matrix_editor.mjs", "table.css", "matrix.css", "readonly_matrix.css", "plot_adapter.mjs", "graph_adapter.mjs", "hierarchy_adapter.mjs", "interactive_graph_view.mjs", "interactive_graph_view.css"}:
+    if name not in {"table_view.mjs", "table_component.mjs", "table_exports.mjs", "matrix_editor.mjs", "matrix_inspector.mjs", "table.css", "matrix.css", "readonly_matrix.css", "plot_adapter.mjs", "graph_adapter.mjs", "hierarchy_adapter.mjs", "interactive_graph_view.mjs", "interactive_graph_view.css"}:
         raise ValueError("Unknown PAH_Shared static asset")
     return files("pah_shared").joinpath("static", name)
 
@@ -33,6 +35,7 @@ def static_asset(name: str):
 __all__ = [
     "TABLE_CONTRACT_VERSION", "TableContractError", "select_view",
     "static_asset", "validate_snapshot", "__version__",
+    "MATRIX_COLUMN_PROFILE_SCHEMA", "matrix_column_profile",
     "MATRIX_PLAN_SCHEMA", "MATRIX_EXTRACTION_SCHEMA", "profile_matrix_columns",
     "grouped_matrix_columns", "matrix_extraction_plan", "extract_matrix",
     "MATRIX_TRANSFORM_PLAN_SCHEMA", "MATRIX_TRANSFORM_PREVIEW_SCHEMA",

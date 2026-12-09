@@ -28,7 +28,7 @@ export function formatMatrixTSV(values) {
   }
 
 /** One reusable editable, paged matrix grid. The caller owns reading and writing. */
-export function mountMatrixEditor(root, {loadPage, saveDraft, onSaved, validateCell} = {}) {
+export function mountMatrixEditor(root, {loadPage, saveDraft, onSaved, validateCell, columnInspector} = {}) {
   if (!root || typeof root.replaceChildren !== 'function') throw new TypeError('Matrix root must be an element');
   if (typeof loadPage !== 'function' || typeof saveDraft !== 'function') throw new TypeError('loadPage and saveDraft callbacks are required');
   root.classList.add('ps-matrix-workspace');
@@ -49,6 +49,16 @@ export function mountMatrixEditor(root, {loadPage, saveDraft, onSaved, validateC
   </div>
   <div class="matrix-pagination"><button type="button" id="matrix-prev">Previous</button><span id="matrix-page-label">Page 1</span><button type="button" id="matrix-next">Next</button></div>
   <div class="matrix-result" id="matrix-result" hidden></div>`;
+  // Optional injection avoids imposing a new asset dependency on legacy hosts.
+  // The owner supplies a complete profile for the same source; this is layout
+  // planning only, not a change to the legacy paged edit/save contract.
+  let inspectorRoot = null, inspector = null;
+  if (columnInspector) {
+    if (typeof columnInspector.mount !== 'function') throw new TypeError('columnInspector.mount must be a function');
+    inspectorRoot = root.ownerDocument.createElement('div');
+    inspector = columnInspector.mount(inspectorRoot, columnInspector.profile, {onApply: columnInspector.onApply});
+    root.append(inspectorRoot);
+  }
   const $ = (id) => root.querySelector(`[id="${id}"]`);
   const head = $('matrix-head'), body = $('matrix-body'), note = $('matrix-message');
   const sizeSelect = $('matrix-page-size'), countLabel = $('matrix-pending');
@@ -250,7 +260,7 @@ export function mountMatrixEditor(root, {loadPage, saveDraft, onSaved, validateC
   }
   document.addEventListener('pointerup', () => { dragging = false; });
   root.addEventListener('keydown', event => {
-    if (state.editing || !state.active || event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
+    if (inspectorRoot?.contains(event.target) || state.editing || !state.active || event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
     if (event.ctrlKey || event.metaKey) {
       if (event.key.toLowerCase() === 'z') { event.preventDefault(); replay(history, redo, true); }
       if (event.key.toLowerCase() === 'y' || (event.shiftKey && event.key.toLowerCase() === 'z')) { event.preventDefault(); replay(redo, history, false); }
@@ -266,11 +276,11 @@ export function mountMatrixEditor(root, {loadPage, saveDraft, onSaved, validateC
     }
   });
   root.addEventListener('copy', event => {
-    if (state.editing || !state.active) return;
+    if (inspectorRoot?.contains(event.target) || state.editing || !state.active) return;
     event.clipboardData.setData('text/plain', selectedTSV()); event.preventDefault(); message('Selected range copied');
   });
   root.addEventListener('paste', event => {
-    if (state.editing || !state.active) return;
+    if (inspectorRoot?.contains(event.target) || state.editing || !state.active) return;
     event.preventDefault(); pasteTSV(event.clipboardData.getData('text/plain'));
   });
   undoButton.addEventListener('click', () => replay(history, redo, true));
@@ -304,5 +314,5 @@ export function mountMatrixEditor(root, {loadPage, saveDraft, onSaved, validateC
     } catch (error) { message(error.message); updateButtons(); }
   });
   load();
-  return {getPendingEdits: () => Array.from(pending, ([coordinate,value]) => {const [row,column]=coordinate.split(':').map(Number);return {row,column,value};}), isSaved: () => state.saved};
+  return {getPendingEdits: () => Array.from(pending, ([coordinate,value]) => {const [row,column]=coordinate.split(':').map(Number);return {row,column,value};}), isSaved: () => state.saved, ...(inspector ? {columnInspector: inspector} : {})};
 }

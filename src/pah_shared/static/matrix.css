@@ -18,3 +18,19 @@
 .matrix-grid td.matrix-missing { color: var(--muted, #777); }
 .matrix-grid td input { width: 100%; min-width: 85px; border: 1px solid #3779c4; background: var(--surface, #fff); color: var(--text, #111); font: inherit; padding: 2px; }
 .matrix-result { padding: 9px; border: 1px solid var(--line, #ddd); overflow-wrap: anywhere; }
+/* Opt-in shared column inspector; no application-specific styles. */
+.matrix-column-inspector { display:grid; gap:8px; color:var(--text,#222); }
+.matrix-column-inspector h3,.matrix-column-inspector h4,.matrix-column-inspector p { margin:0; }
+.matrix-column-inspector button,.matrix-column-inspector input,.matrix-column-inspector select { font:inherit; color:inherit; }
+.matrix-column-inspector button,.matrix-column-inspector input[type=search],.matrix-column-inspector select { border:1px solid var(--line,#b8bec6); border-radius:4px; padding:5px 8px; background:var(--surface,#fff); }
+.matrix-column-inspector button:disabled { opacity:.5; }
+.matrix-inspector-scroll { overflow:auto; max-height:380px; border:1px solid var(--line,#ddd); }
+.matrix-inspector-table { border-collapse:collapse; width:100%; font-size:12px; font-variant-numeric:tabular-nums; }
+.matrix-inspector-table td,.matrix-inspector-table th { padding:5px 8px; border-bottom:1px solid var(--line,#ddd); text-align:left; }
+.matrix-inspector-table thead th { position:sticky; top:0; background:var(--surface-2,#f5f5f5); z-index:1; }
+.matrix-inspector-group th { background:var(--surface-2,#f5f5f5); font-weight:600; }
+.matrix-inspector-details { padding:8px; border:1px solid var(--line,#ddd); }
+.matrix-inspector-details dl { display:grid; grid-template-columns:minmax(120px,1fr) 2fr; gap:4px 12px; margin:8px 0 0; font-size:12px; }
+.matrix-inspector-details dt { color:var(--muted,#656565); }
+.matrix-inspector-details dd { margin:0; overflow-wrap:anywhere; }
+.matrix-inspector-preview { font-size:12px; }
