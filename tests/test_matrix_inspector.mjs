@@ -52,3 +52,12 @@ test('malformed owner suggestions fail validation',()=>{
   const p=fixture();Object.assign(p.columns[3],fields);assert.throws(()=>validateMatrixColumnProfile(p),/inference/);
  }
 });
+test('long hierarchy titles are data, not IDs',()=>{
+ const p=fixture(), title='/report/'+ 'nested_population/'.repeat(80)+'measurement';
+ p.columns[0].title=title;
+ const m=createMatrixColumnSelection(p);
+ assert.equal(m.profile().columns[0].title,title);
+ assert.deepEqual(m.visible({search:'measurement'}).map(c=>c.column_id),['a']);
+ for(const bad of ['', '   ', 'bad\0title']){p.columns[0].title=bad;assert.throws(()=>validateMatrixColumnProfile(p));}
+ p.columns[0].title=title;p.columns[0].column_id='x'.repeat(257);assert.throws(()=>validateMatrixColumnProfile(p));
+});

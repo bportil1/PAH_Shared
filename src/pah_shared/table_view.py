@@ -29,6 +29,13 @@ def _required_id(value: Any, where: str) -> str:
     return value
 
 
+def _required_title(value: Any, where: str) -> str:
+    """Titles are data (including hierarchical paths), not bounded IDs."""
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        raise TableContractError(f"{where} must be a non-empty string without NUL characters")
+    return value
+
+
 def _object(value: Any, where: str) -> dict:
     if not isinstance(value, dict):
         raise TableContractError(f"{where} must be an object")
@@ -80,7 +87,7 @@ def validate_snapshot(snapshot: Mapping[str, Any]) -> dict:
         if cid in col_ids:
             raise TableContractError(f"Duplicate column ID: {cid}")
         col_ids.add(cid)
-        _required_id(col.get("title"), f"columns[{idx}].title")
+        _required_title(col.get("title"), f"columns[{idx}].title")
         kind = col.get("kind", "text")
         if kind not in _ALLOWED_KINDS:
             raise TableContractError(f"Unsupported column kind: {kind}")

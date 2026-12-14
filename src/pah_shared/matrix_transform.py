@@ -9,7 +9,7 @@ import re
 
 from .matrix_working import (_complete, _visible, _statistical_type,
                              matrix_extraction_plan, extract_matrix)
-from .table_view import TableContractError, _required_id, _cell, validate_snapshot
+from .table_view import TableContractError, _required_id, _required_title, _cell, validate_snapshot
 
 MATRIX_TRANSFORM_PLAN_SCHEMA = "pah-shared.matrix-transform-plan@1"
 MATRIX_TRANSFORM_PREVIEW_SCHEMA = "pah-shared.matrix-transform-preview@1"
@@ -64,7 +64,7 @@ def _duration(s, op):
         if c["kind"] != "text" or _statistical_type(c) not in ("unspecified", mode):
             raise TableContractError("Duration sources must be compatible temporal text columns")
     cid = _required_id(op["column_id"], "duration.column_id")
-    title = _required_id(op["title"], "duration.title")
+    title = _required_title(op["title"], "duration.title")
     if cid in {c["id"] for c in s["columns"]}:
         raise TableContractError(f"Duration column ID already exists: {cid}")
     # A duplicate title is ambiguous when materializing a CSV.
@@ -127,7 +127,7 @@ def _apply(s, op):
     if kind == "rename_column":
         _fields(op, ("op", "column_id", "title"), kind)
         col = _column(s, op["column_id"])
-        title = _required_id(op["title"], "column.title")
+        title = _required_title(op["title"], "column.title")
         if any(c is not col and c["title"] == title for c in s["columns"]):
             raise TableContractError(f"Column title already exists: {title}")
         col["title"] = title

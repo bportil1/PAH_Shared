@@ -13,6 +13,7 @@ const typeLabel = c => c.statistical_type === 'unspecified' && effectiveType(c) 
 const count = n => Number.isSafeInteger(n) && n >= 0;
 const rate = n => n === null || (typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1);
 const same = (a,b) => a === null || b === null ? a === b : Math.abs(a-b) < 1e-12;
+const validTitle = v => typeof v === 'string' && !!v.trim() && !v.includes('\0');
 const identity = v => typeof v === 'string' && !!v.trim() && v.length <= 256 && !v.includes('\0');
 const clone = x => JSON.parse(JSON.stringify(x));
 const percent = v => v === null ? '—' : `${(100*v).toFixed(1)}%`;
@@ -25,7 +26,7 @@ export function validateMatrixColumnProfile(payload) {
   if (!Array.isArray(columns) || !columns.length) throw Error('Profile columns are required');
   const seen = new Set();
   for (const c of columns) {
-    if (!c || !identity(c.column_id) || !identity(c.title) || seen.has(c.column_id) || !kinds.has(c.storage_kind) || !['unspecified', ...types[c.storage_kind]].includes(c.statistical_type)) throw Error('Invalid or duplicate profile column');
+    if (!c || !identity(c.column_id) || !validTitle(c.title) || seen.has(c.column_id) || !kinds.has(c.storage_kind) || !['unspecified', ...types[c.storage_kind]].includes(c.statistical_type)) throw Error('Invalid or duplicate profile column');
     seen.add(c.column_id);
     if ('inferred_statistical_type' in c || 'inference_reason' in c) {
       if (!inferredTypes.has(c.inferred_statistical_type) || typeof c.inference_reason !== 'string' || !c.inference_reason.trim() || c.inference_reason.includes('\0')) throw Error('Invalid owner type inference');

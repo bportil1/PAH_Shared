@@ -76,3 +76,9 @@ check('page bound enforced', () => {
   assert.throws(()=>validateSnapshot(x),TableContractError);
 });
 console.log(`OK ${runs} offline table contract tests passed`);
+check('long column title survives validation without relaxing IDs', () => {
+  const x=fresh(), title='/report/'+ 'nested_population/'.repeat(80)+'measurement';
+  x.columns[0].title=title;
+  assert.equal(validateSnapshot(x).columns[0].title,title);
+  x.columns[0].id='x'.repeat(257);assert.throws(()=>validateSnapshot(x),TableContractError);
+});

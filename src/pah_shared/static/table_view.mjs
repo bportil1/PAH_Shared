@@ -19,6 +19,12 @@ const id = (value, where) => {
   }
   return value;
 };
+const title = (value, where) => {
+  if (typeof value !== 'string' || !value.trim() || value.includes('\0')) {
+    throw new TableContractError(`${where} must be a non-empty string without NUL characters`);
+  }
+  return value;
+};
 const nonneg = (v, where) => {
   if (!Number.isSafeInteger(v) || v < 0) throw new TableContractError(`${where} must be a nonnegative integer`);
   return v;
@@ -47,7 +53,7 @@ export function validateSnapshot(input) {
     object(c, `columns[${index}]`);
     id(c.id, `columns[${index}].id`);
     if (ids.has(c.id)) throw new TableContractError(`Duplicate column ID: ${c.id}`);
-    ids.add(c.id); id(c.title, `columns[${index}].title`);
+    ids.add(c.id); title(c.title, `columns[${index}].title`);
     c.kind ??= 'text'; c.visible ??= true;
     if (!kinds.has(c.kind) || typeof c.visible !== 'boolean') throw new TableContractError('Invalid column kind or visibility');
     colKinds.set(c.id, c.kind);
