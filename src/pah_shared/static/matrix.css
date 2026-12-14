@@ -40,3 +40,7 @@
 .matrix-working-tools label { display: inline-flex; align-items: center; gap: .4rem; margin: .25rem; flex-wrap: wrap; }
 .matrix-working-tools [hidden] { display: none !important; }
 .matrix-working-tools button { justify-self: start; }
+
+.matrix-grid td textarea { width: 100%; min-width: 85px; min-height: 2em; border: 1px solid #3779c4; background: var(--surface, #fff); color: var(--text, #111); font: inherit; }
+
+.matrix-column-inspector [hidden] { display: none !important; }

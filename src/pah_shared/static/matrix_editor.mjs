@@ -16,14 +16,14 @@ export function parseMatrixTSV(text) {
       } else { value += char; atStart = false; }
     }
     if (quoted) throw Error('Unclosed quoted value in pasted table');
-    if (row.length || value !== '' || !rows.length) { row.push(value); rows.push(row); }
+    if (row.length || value !== '' || !atStart || !rows.length) { row.push(value); rows.push(row); }
     if (!rows[0].length || rows.some(r => r.length !== rows[0].length)) throw Error('Pasted rectangle has inconsistent row widths');
     return rows;
   }
 export function formatMatrixTSV(values) {
     return values.map(row => row.map(v => {
       const raw = v ?? '';
-      return /[\t\r\n"]/.test(raw) ? `"${raw.replace(/"/g, '""')}"` : raw;
+      return (raw === '' && row.length === 1 || /[\t\r\n"]/.test(raw)) ? `"${raw.replace(/"/g, '""')}"` : raw;
     }).join('\t')).join('\r\n');
   }
 

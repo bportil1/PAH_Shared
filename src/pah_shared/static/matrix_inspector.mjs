@@ -99,6 +99,22 @@ export function mountMatrixColumnInspector(root, payload, {onApply, initialLayou
   const preview=el('p','','matrix-inspector-preview');preview.setAttribute('aria-live','polite');
   const output=el('div','','matrix-inspector-scroll');output.setAttribute('aria-label','Proposed extraction order');
   const status=el('p','','matrix-subtle');status.setAttribute('role','status');
+  const moveColumn=select('Column to move',[]), moveGroup=select('Group to move',[]);
+  function fillMove(node, choices){const old=node.value;node.replaceChildren(...choices.map(([value,label])=>{const o=el('option',label);o.value=value;return o;}));if(choices.some(([value])=>value===old))node.value=old;}
+  const moveColumnBy=delta=>{
+    const selected=model.layout().column_ids, index=selected.indexOf(moveColumn.value), other=selected[index+delta];
+    if(index<0||!other)return;
+    const order=model.order(), a=order.indexOf(moveColumn.value),b=order.indexOf(other);
+    [order[a],order[b]]=[order[b],order[a]];model.setOrder(order);group=null;grouping.value='none';sort.value='layout';render();
+  };
+  function groups(){const map=new Map();if(group)for(const id of model.order()){const key=groupKey(byId.get(id),group);if(!map.has(key))map.set(key,[]);map.get(key).push(id);}return [...map];}
+  const moveGroupBy=delta=>{const blocks=groups(), index=blocks.findIndex(([key])=>key===moveGroup.value);if(index<0||!blocks[index+delta])return;[blocks[index],blocks[index+delta]]=[blocks[index+delta],blocks[index]];model.setOrder(blocks.flatMap(([,ids])=>ids));sort.value='layout';render();};
+  const columnUp=button('Move column earlier',()=>moveColumnBy(-1)),columnDown=button('Move column later',()=>moveColumnBy(1));
+  const groupUp=button('Move group earlier',()=>moveGroupBy(-1)),groupDown=button('Move group later',()=>moveGroupBy(1));
+  const moves=el('div','','matrix-toolbar');moves.append(moveColumn,columnUp,columnDown);
+  const groupMoves=el('div','','matrix-toolbar');groupMoves.append(moveGroup,groupUp,groupDown);
+  function updateMoves(){const ids=model.layout().column_ids, i=ids.indexOf(moveColumn.value), blocks=groups(), j=blocks.findIndex(([key])=>key===moveGroup.value);moveColumn.disabled=!enabled||!ids.length;columnUp.disabled=!enabled||i<=0;columnDown.disabled=!enabled||i<0||i>=ids.length-1;groupMoves.hidden=!group;moveGroup.disabled=!enabled||!blocks.length;groupUp.disabled=!enabled||j<=0;groupDown.disabled=!enabled||j<0||j>=blocks.length-1;}
+  moveColumn.addEventListener('change',updateMoves);moveGroup.addEventListener('change',updateMoves);
   const shown=()=>model.visible({search:search.value,filter:filter.value,sort:sort.value});
   const apply=button('Use proposed column layout',()=>{const layout=model.layout();if(!layout.column_ids.length)return;try{onApply(layout);status.textContent='Layout proposed to owner. No data saved or exported.';}catch(e){status.textContent=e.message;}},!enabled||typeof onApply!=='function');
   toolbar.append(search,filter,sort,grouping,
@@ -125,11 +141,12 @@ export function mountMatrixColumnInspector(root, payload, {onApply, initialLayou
   function renderOutput(){
     const ids=model.layout().column_ids;preview.textContent=`${ids.length} of ${p.columns.length} selected · ${shown().length} matching columns. Inspection sorting does not change extraction order.`;
     const list=el('ol');for(const id of ids){const c=byId.get(id),li=el('li',c.title);li.title=id;list.append(li);}output.replaceChildren(list);
+    fillMove(moveColumn,ids.map(id=>[id,byId.get(id).title]));fillMove(moveGroup,groups().map(([key])=>[key,key]));updateMoves();
     apply.disabled=!enabled||!ids.length||typeof onApply!=='function';status.textContent='';
   }
   for(const node of [filter,sort])node.addEventListener('change',render);
   search.addEventListener('input',render);
   grouping.addEventListener('change',()=>{group=grouping.value==='none'?null:grouping.value;if(group)model.group(group);else model.setOrder(p.columns.map(c=>c.column_id));sort.value='layout';render();});
-  root.replaceChildren(heading,scope,toolbar,wrap,details,preview,output,apply,status);render();
+  root.replaceChildren(heading,scope,toolbar,wrap,details,preview,output,moves,groupMoves,apply,status);render();
   return {getLayout:()=>model.layout(),destroy:()=>root.replaceChildren()};
 }

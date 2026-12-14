@@ -7,3 +7,5 @@ assert.throws(()=>parseMatrixTSV('a\tb\n1'),/inconsistent/);
 assert.throws(()=>parseMatrixTSV('"abc'),/Unclosed/);
 assert.throws(()=>mountMatrixEditor(null,{}),/element/);
 console.log('matrix TSV and mounting interface passed');
+assert.deepEqual(parseMatrixTSV('a\r\n""'), [['a'],['']]);
+assert.deepEqual(parseMatrixTSV(formatMatrixTSV([['a'],[''],['']])), [['a'],[''],['']]);

@@ -31,8 +31,12 @@ def _source(snapshot, source):
     return s
 
 
-def matrix_workbench_preview(snapshot: dict, request: dict) -> dict:
-    """Replay all operations, profile all rows, return only the requested display page."""
+def matrix_workbench_preview(snapshot: dict, request: dict, *, profile_builder=None) -> dict:
+    """Replay all operations, profile all rows, return only the requested display page.
+
+    An optional trusted owner callback can add scientific type suggestions to
+    the complete transformed snapshot; it is never supplied by the browser.
+    """
     _fields(request, ('source', 'operations', 'page', 'page_size'), 'workbench preview request')
     s = _source(snapshot, request['source'])
     page, size = request['page'], request['page_size']
@@ -46,7 +50,7 @@ def matrix_workbench_preview(snapshot: dict, request: dict) -> dict:
         raise TableContractError('Workbench display page out of range')
     return {'schema': MATRIX_WORKBENCH_PREVIEW_SCHEMA, 'source': p['source'],
             'working_source': deepcopy(w['source']), 'operations': p['operations'],
-            'profile': matrix_column_profile(w), 'diagnostics': p['diagnostics'],
+            'profile': (profile_builder or matrix_column_profile)(deepcopy(w)), 'diagnostics': p['diagnostics'],
             'page': page, 'page_size': size, 'page_count': pages,
             'columns': deepcopy(w['columns']),
             'rows': deepcopy(w['rows'][page * size:(page + 1) * size])}

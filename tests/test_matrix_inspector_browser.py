@@ -93,3 +93,18 @@ def test_readonly_inspection_and_selection_guard(browser_page):
     inspector.get_by_role('button',name='Wasserstein').click()
     assert '1 (25.0%)' in inspector.locator('.matrix-inspector-details').inner_text()
     assert page.evaluate('proposals') == []
+
+
+def test_manual_group_and_column_reordering(browser_page):
+    page = browser_page
+    mount(page)
+    inspector = page.locator('#editor .matrix-column-inspector')
+    inspector.get_by_label('Group proposed layout').select_option('statistical_type')
+    inspector.get_by_label('Group to move').select_option('Statistical: continuous')
+    inspector.get_by_role('button',name='Move group earlier').click()
+    assert page.evaluate('editor.columnInspector.getLayout().column_ids') == ['distance','candidate','samples']
+    inspector.get_by_label('Column to move').select_option('samples')
+    inspector.get_by_role('button',name='Move column earlier').click()
+    assert page.evaluate('editor.columnInspector.getLayout().column_ids') == ['distance','samples','candidate']
+    inspector.get_by_role('button',name='Use proposed column layout').click()
+    assert page.evaluate('proposals[0].column_ids') == ['distance','samples','candidate']
