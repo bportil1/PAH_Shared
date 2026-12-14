@@ -35,3 +35,20 @@ test('profile and returned layout cannot mutate state',()=>{
  const m=createMatrixColumnSelection(fixture());m.profile().columns[0].title='x';m.layout().source.revision='new';m.order().reverse();
  assert.equal(m.profile().columns[0].title,'Alpha');assert.equal(m.layout().source.revision,'r1');assert.equal(m.order()[0],'a');
 });
+test('owner suggestions group raw text without overriding declarations',()=>{
+ const p=fixture();
+ Object.assign(p.columns[3],{inferred_statistical_type:'continuous',inference_reason:'Numeric text'});
+ Object.assign(p.columns[1],{inferred_statistical_type:'continuous',inference_reason:'Suggestion only'});
+ const m=createMatrixColumnSelection(p);
+ m.group('statistical_type');assert.deepEqual(m.order(),['a','c','d','b']);
+ assert.deepEqual(m.visible({filter:'type:continuous'}).map(c=>c.column_id),['a','c','d']);
+ assert.equal(m.profile().columns[3].storage_kind,'text');
+ assert.equal(m.profile().columns[3].statistical_type,'unspecified');
+ assert.equal(m.profile().columns[3].inference_reason,'Numeric text');
+ assert.deepEqual(m.layout().column_ids,['a','c','d','b']);
+});
+test('malformed owner suggestions fail validation',()=>{
+ for(const fields of [{inferred_statistical_type:'bad',inference_reason:'x'},{inferred_statistical_type:'continuous'},{inference_reason:'x'},{inferred_statistical_type:'continuous',inference_reason:''}]){
+  const p=fixture();Object.assign(p.columns[3],fields);assert.throws(()=>validateMatrixColumnProfile(p),/inference/);
+ }
+});

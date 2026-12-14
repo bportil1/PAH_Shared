@@ -56,3 +56,28 @@ def test_owner_finalizes_explicit_layout_not_display_filter():
     s['source']['revision'] = 'new'
     with pytest.raises(TableContractError,match='revision'):
         extract_matrix(s, plan)
+
+
+def test_owner_inference_is_separate_from_declared_type_and_storage():
+    s = fixture()
+    before = copy.deepcopy(s)
+    p = matrix_column_profile(s, inference={'candidate': {'statistical_type': 'continuous', 'reason': 'Numeric text'}})
+    c = p['columns'][0]
+    assert c['storage_kind'] == 'text'
+    assert c['statistical_type'] == 'unspecified'
+    assert c['inferred_statistical_type'] == 'continuous'
+    assert c['inference_reason'] == 'Numeric text'
+    assert s == before
+    assert 'inferred_statistical_type' not in matrix_column_profile(s)['columns'][0]
+
+
+@pytest.mark.parametrize('inference', [
+    {'unknown': {'statistical_type': 'continuous', 'reason': 'x'}},
+    {'candidate': {'statistical_type': 'invalid', 'reason': 'x'}},
+    {'candidate': {'statistical_type': 'nominal', 'reason': ''}},
+    {'candidate': {'statistical_type': 'nominal'}},
+    {'candidate': {'statistical_type': 'nominal', 'reason': 'x', 'raw': 'secret'}},
+])
+def test_invalid_owner_inference_rejected(inference):
+    with pytest.raises(TableContractError):
+        matrix_column_profile(fixture(), inference=inference)

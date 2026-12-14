@@ -7,6 +7,9 @@ const types = {
   number: ['continuous','discrete','count','nominal','ordinal','binary','identifier','duration','timestamp'],
   boolean: ['binary','nominal'],
 };
+const inferredTypes = new Set(['unspecified', ...Object.values(types).flat()]);
+const effectiveType = c => c.statistical_type !== 'unspecified' ? c.statistical_type : (c.inferred_statistical_type || 'unspecified');
+const typeLabel = c => c.statistical_type === 'unspecified' && effectiveType(c) !== 'unspecified' ? `${words(effectiveType(c))} (suggested)` : words(c.statistical_type);
 const count = n => Number.isSafeInteger(n) && n >= 0;
 const rate = n => n === null || (typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1);
 const same = (a,b) => a === null || b === null ? a === b : Math.abs(a-b) < 1e-12;
@@ -24,16 +27,19 @@ export function validateMatrixColumnProfile(payload) {
   for (const c of columns) {
     if (!c || !identity(c.column_id) || !identity(c.title) || seen.has(c.column_id) || !kinds.has(c.storage_kind) || !['unspecified', ...types[c.storage_kind]].includes(c.statistical_type)) throw Error('Invalid or duplicate profile column');
     seen.add(c.column_id);
+    if ('inferred_statistical_type' in c || 'inference_reason' in c) {
+      if (!inferredTypes.has(c.inferred_statistical_type) || typeof c.inference_reason !== 'string' || !c.inference_reason.trim() || c.inference_reason.includes('\0')) throw Error('Invalid owner type inference');
+    }
     const n = c.non_missing_count, u = c.unique_count, m = c.missing_count;
     if (!['row_count','non_missing_count','unique_count','missing_count','absent_count','null_count'].every(k=>count(c[k])) || c.row_count!==coverage.row_count || n+m!==c.row_count || c.absent_count+c.null_count!==m || u>n || (n>0&&u===0)) throw Error('Inconsistent profile counts');
     if (!['missing_rate','cardinality_ratio','dominant_value_rate'].every(k=>rate(c[k])) || !same(c.missing_rate,c.row_count?m/c.row_count:null) || !same(c.cardinality_ratio,n?u/n:null) || (n===0)!==(c.dominant_value_rate===null) || (n>0&&c.dominant_value_rate<1/u-1e-12) || (u===1&&c.dominant_value_rate!==1) || (u>1&&c.dominant_value_rate>=1)) throw Error('Inconsistent profile rates');
     if (c.constant!==(u===1) || c.all_missing!==(c.row_count>0&&n===0) || c.near_constant!==(u>1&&c.dominant_value_rate>=.95)) throw Error('Inconsistent profile flags');
   }
   // Return only the public profile fields. No raw data or display values.
-  return clone({schema:payload.schema,source,coverage,capabilities:{select:capabilities.select,export:capabilities.export},columns:columns.map(c=>Object.fromEntries(['column_id','title','storage_kind','statistical_type','row_count','non_missing_count','unique_count','missing_count','absent_count','null_count','missing_rate','cardinality_ratio','dominant_value_rate','constant','all_missing','near_constant'].map(k=>[k,c[k]])))});
+  return clone({schema:payload.schema,source,coverage,capabilities:{select:capabilities.select,export:capabilities.export},columns:columns.map(c=>Object.fromEntries(['column_id','title','storage_kind','statistical_type','row_count','non_missing_count','unique_count','missing_count','absent_count','null_count','missing_rate','cardinality_ratio','dominant_value_rate','constant','all_missing','near_constant',...('inferred_statistical_type' in c ? ['inferred_statistical_type','inference_reason'] : [])].map(k=>[k,c[k]])))});
 }
 function groupKey(c, by) {
-  return by==='statistical_type' && c.statistical_type!=='unspecified' ? `Statistical: ${words(c.statistical_type)}` : `Storage: ${c.storage_kind}`;
+  return by==='statistical_type' && effectiveType(c)!=='unspecified' ? `Statistical: ${words(effectiveType(c))}` : `Storage: ${c.storage_kind}`;
 }
 /** State model is independent of rendering and retains IDs, not display indices. */
 export function createMatrixColumnSelection(payload) {
@@ -49,7 +55,7 @@ export function createMatrixColumnSelection(payload) {
     profile: () => clone(p),
     visible({search='', filter='all', sort='layout'}={}) {
       const q = search.toLowerCase();
-      let result = columns().filter(c=> (c.title.toLowerCase().includes(q)||c.column_id.toLowerCase().includes(q)) && (filter==='all'||filter==='selected'&&selected.has(c.column_id)||filter==='constant'&&c.constant||filter==='near_constant'&&c.near_constant||filter==='missing'&&c.missing_count>0||filter==='all_missing'&&c.all_missing||filter===`type:${c.statistical_type}`||filter===`storage:${c.storage_kind}`));
+      let result = columns().filter(c=> (c.title.toLowerCase().includes(q)||c.column_id.toLowerCase().includes(q)) && (filter==='all'||filter==='selected'&&selected.has(c.column_id)||filter==='constant'&&c.constant||filter==='near_constant'&&c.near_constant||filter==='missing'&&c.missing_count>0||filter==='all_missing'&&c.all_missing||filter===`type:${effectiveType(c)}`||filter===`storage:${c.storage_kind}`));
       const comparator = {name:(a,b)=>a.title.localeCompare(b.title),unique:(a,b)=>a.unique_count-b.unique_count,missing:(a,b)=>(b.missing_rate??-1)-(a.missing_rate??-1),dominant:(a,b)=>(b.dominant_value_rate??-1)-(a.dominant_value_rate??-1)}[sort];
       if (sort!=='layout'&&!comparator) throw Error('Unknown inspection sort');
       if(comparator) result.sort(comparator);
@@ -81,10 +87,10 @@ export function mountMatrixColumnInspector(root, payload, {onApply, initialLayou
   const select=(label,options)=>{const s=el('select');s.setAttribute('aria-label',label);for(const [value,title] of options){const o=el('option',title);o.value=value;s.append(o);}return s;};
   root.classList.add('matrix-column-inspector');
   const heading=el('h3','Column inspector');
-  const scope=el('p',`Exact profile · ${p.coverage.row_count} source rows · ${p.columns.length} visible columns. Grouping and selection change only the proposed layout.`, 'matrix-subtle');
+  const scope=el('p',`Exact profile · ${p.coverage.row_count} source rows · ${p.columns.length} visible columns. Grouping and selection change only the proposed layout.${p.columns.some(c=>'inferred_statistical_type' in c) ? ' Suggested types are owner estimates, not declarations or conversions.' : ''}`, 'matrix-subtle');
   const toolbar=el('div','','matrix-toolbar');
   const search=el('input');search.type='search';search.placeholder='Search column names or IDs';search.setAttribute('aria-label','Search columns');
-  const filter=select('Filter columns',[['all','All columns'],['selected','Selected'],['constant','Constant'],['near_constant','Near-constant'],['missing','Has missing'],['all_missing','All missing'],...[...new Set(p.columns.map(c=>c.statistical_type))].map(t=>[`type:${t}`,`Type: ${words(t)}`]),...[...new Set(p.columns.map(c=>c.storage_kind))].map(t=>[`storage:${t}`,`Storage: ${t}`])]);
+  const filter=select('Filter columns',[['all','All columns'],['selected','Selected'],['constant','Constant'],['near_constant','Near-constant'],['missing','Has missing'],['all_missing','All missing'],...[...new Set(p.columns.map(effectiveType))].map(t=>[`type:${t}`,`Type: ${words(t)}`]),...[...new Set(p.columns.map(c=>c.storage_kind))].map(t=>[`storage:${t}`,`Storage: ${t}`])]);
   const sort=select('Inspection sort',[['layout','Proposed order'],['name','Name'],['unique','Unique count (ascending)'],['missing','Missing rate (descending)'],['dominant','Dominant state (descending)']]);
   const grouping=select('Group proposed layout',[['none','No grouping'],['statistical_type','Statistical type'],['storage_kind','Storage type']]);grouping.disabled=!enabled;
   const table=el('table','','matrix-inspector-table');table.setAttribute('aria-label','Column profiles');
@@ -103,7 +109,7 @@ export function mountMatrixColumnInspector(root, payload, {onApply, initialLayou
   function renderDetails(){
     const c=byId.get(inspected);if(!c)return;
     details.replaceChildren(el('h4',c.title));const dl=el('dl');
-    const values=[['Column ID',c.column_id],['Storage kind',c.storage_kind],['Statistical type',words(c.statistical_type)],['Observed',c.non_missing_count],['Unique',c.unique_count],['Cardinality',percent(c.cardinality_ratio)],['Missing',`${c.missing_count} (${percent(c.missing_rate)})`],['Absent',c.absent_count],['Explicit null',c.null_count],['Dominant state',percent(c.dominant_value_rate)],['Constant',c.constant?'Yes':'No'],['Near-constant (≥95%)',c.near_constant?'Yes':'No'],['All missing',c.all_missing?'Yes':'No']];
+    const values=[['Column ID',c.column_id],['Storage kind',c.storage_kind],['Declared statistical type',words(c.statistical_type)],...('inferred_statistical_type' in c ? [['Suggested type',words(c.inferred_statistical_type)],['Inference basis',c.inference_reason]] : []),['Observed',c.non_missing_count],['Unique',c.unique_count],['Cardinality',percent(c.cardinality_ratio)],['Missing',`${c.missing_count} (${percent(c.missing_rate)})`],['Absent',c.absent_count],['Explicit null',c.null_count],['Dominant state',percent(c.dominant_value_rate)],['Constant',c.constant?'Yes':'No'],['Near-constant (≥95%)',c.near_constant?'Yes':'No'],['All missing',c.all_missing?'Yes':'No']];
     for(const [k,v] of values)dl.append(el('dt',k),el('dd',String(v)));details.append(dl);
   }
   function render(){
@@ -112,7 +118,7 @@ export function mountMatrixColumnInspector(root, payload, {onApply, initialLayou
       if(group&&sort.value==='layout'){const key=groupKey(c,group);if(key!==previous){const r=el('tr','','matrix-inspector-group'),h=el('th',key);h.colSpan=7;r.append(h);body.append(r);previous=key;}}
       const r=el('tr'), check=el('input');check.type='checkbox';check.checked=model.isSelected(c.column_id);check.disabled=!enabled;check.setAttribute('aria-label',`Select ${c.title} (${c.column_id})`);check.addEventListener('change',()=>{model.select([c.column_id],check.checked);renderOutput();if(filter.value==='selected')render();});
       const td=el('td');td.append(check);const name=el('td');name.append(button(c.title,()=>{inspected=c.column_id;renderDetails();}));
-      r.append(td,name,el('td',c.storage_kind),el('td',words(c.statistical_type)),el('td',String(c.unique_count)),el('td',percent(c.missing_rate)),el('td',[c.constant?'Constant':'',c.near_constant?'Near-constant':'',c.all_missing?'All missing':''].filter(Boolean).join(', ')||'—'));body.append(r);
+      r.append(td,name,el('td',c.storage_kind),el('td',typeLabel(c)),el('td',String(c.unique_count)),el('td',percent(c.missing_rate)),el('td',[c.constant?'Constant':'',c.near_constant?'Near-constant':'',c.all_missing?'All missing':''].filter(Boolean).join(', ')||'—'));body.append(r);
     }
     table.replaceChildren(head,body);renderDetails();renderOutput();
   }
