@@ -38,7 +38,7 @@ def static_asset(name: str):
 
     Use importlib.resources.as_file(...) when an actual filesystem path is needed.
     """
-    if name not in {"table_view.mjs", "table_component.mjs", "table_exports.mjs", "matrix_editor.mjs", "matrix_inspector.mjs", "matrix_workbench.mjs", "table.css", "matrix.css", "readonly_matrix.css", "plot_adapter.mjs", "graph_adapter.mjs", "hierarchy_adapter.mjs", "interactive_graph_view.mjs", "interactive_graph_view.css"}:
+    if name not in {"table_view.mjs", "table_component.mjs", "table_exports.mjs", "matrix_editor.mjs", "matrix_inspector.mjs", "matrix_workbench.mjs", "table.css", "matrix.css", "readonly_matrix.css", "readonly_matrix.mjs", "plot_adapter.mjs", "graph_adapter.mjs", "hierarchy_adapter.mjs", "interactive_graph_view.mjs", "interactive_graph_view.css"}:
         raise ValueError("Unknown PAH_Shared static asset")
     return files("pah_shared").joinpath("static", name)
 
