@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, time, date, timedelta, timezone
+from datetime import datetime, time, date
 from hashlib import sha256
 import json
 import re
@@ -15,7 +15,12 @@ MATRIX_TRANSFORM_PLAN_SCHEMA = "pah-shared.matrix-transform-plan@1"
 MATRIX_TRANSFORM_PREVIEW_SCHEMA = "pah-shared.matrix-transform-preview@1"
 MATRIX_TRANSFORM_EXTRACTION_SCHEMA = "pah-shared.matrix-transform-extraction@1"
 
-_UNITS = {"milliseconds": 1000, "seconds": 1, "minutes": 1/60, "hours": 1/3600}
+_UNITS = {"milliseconds": 1000, "seconds": 1_000_000, "minutes": 60_000_000, "hours": 3_600_000_000}
+_DAY_MICROSECONDS = 86_400_000_000
+
+
+def _microseconds(delta):
+    return delta.days * _DAY_MICROSECONDS + delta.seconds * 1_000_000 + delta.microseconds
 _TIME_PATTERN = r"\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?"
 _TIMESTAMP_PATTERN = rf"\d{{4}}-\d{{2}}-\d{{2}}[T ]{_TIME_PATTERN}(?:Z|[+-]\d{{2}}:\d{{2}})?"
 
@@ -88,25 +93,23 @@ def _duration(s, op):
                 if (left.tzinfo is None) != (right.tzinfo is None):
                     issue = "mixed_timezone"
                 else:
-                    # Explicit offsets represent instants; naive inputs represent wall-clock times.
+                    # Work in integral microseconds until the final unit conversion.
+                    # Subtract offsets directly: UTC normalization can overflow at
+                    # datetime's year boundaries even for a representable interval.
+                    micros = _microseconds(right.replace(tzinfo=None) - left.replace(tzinfo=None))
                     if left.tzinfo is not None:
-                        try:
-                            left, right = left.astimezone(timezone.utc), right.astimezone(timezone.utc)
-                        except (ValueError, OverflowError):
-                            issue = "invalid"
+                        micros -= _microseconds(right.utcoffset() - left.utcoffset())
+                    if micros < 0:
+                        counts["negative"] += 1
+                        issues.append({"row_id": row["id"], "code": "negative"})
+                        if policy == "missing":
+                            issue = "negative_missing"
+                        elif policy == "next_day":
+                            micros += _DAY_MICROSECONDS
+                            counts["rollover"] += 1
                     if issue is None:
-                        seconds = (right - left).total_seconds()
-                        if seconds < 0:
-                            counts["negative"] += 1
-                            issues.append({"row_id": row["id"], "code": "negative"})
-                            if policy == "missing":
-                                issue = "negative_missing"
-                            elif policy == "next_day":
-                                seconds += timedelta(days=1).total_seconds()
-                                counts["rollover"] += 1
-                        if issue is None:
-                            v[cid] = seconds * _UNITS[unit]
-                            counts["computed"] += 1
+                        v[cid] = micros / _UNITS[unit]
+                        counts["computed"] += 1
         if issue is not None:
             if issue != "negative_missing":
                 counts[issue] += 1
@@ -191,7 +194,8 @@ def preview_matrix_transformations(snapshot: dict, operations: list) -> dict:
         _statistical_type(col)
     # Never let a draft masquerade as the original artifact or a registered output.
     try:
-        digest = sha256(json.dumps({"source": source, "operations": ops}, sort_keys=True,
+        digest = sha256(json.dumps({"replay_contract": "pah-shared.matrix-transform@2",
+                                    "source": source, "operations": ops}, sort_keys=True,
                                    ensure_ascii=True, allow_nan=False).encode()).hexdigest()
     except (TypeError, ValueError) as exc:
         raise TableContractError("Matrix source and operations must be JSON serializable") from exc
