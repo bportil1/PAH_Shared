@@ -120,3 +120,46 @@ def test_grid_range_edit_undo_redo_and_invalid_paste(browser_page):
     page.wait_for_function('!!workbench.getExport()')
     assert exports[-1]['operations'][-1]['edits'][0]['value'] is None
     assert s == before
+
+
+def test_duration_requires_manual_columns_and_exposes_page_issues(browser_page):
+    page=browser_page;s,before,exports=mount(page)
+    start=page.get_by_label('Start column',exact=True)
+    end=page.get_by_label('End column',exact=True)
+    mode=page.get_by_label('Temporal format')
+    policy=page.get_by_label('Negative interval policy')
+    assert start.input_value()==end.input_value()==''
+    assert policy.input_value()=='missing'
+    assert policy.locator('option[value="next_day"]').count()==0
+    page.get_by_label('New column title').fill('Elapsed')
+    page.get_by_role('button',name='Preview operation').click()
+    assert 'Choose distinct temporal columns' in page.locator('#matrix > [role=status]').inner_text()
+    assert page.evaluate('workbench.getOperations()')==[]
+    mode.select_option('time_of_day')
+    policy.select_option('next_day')
+    mode.select_option('timestamp')
+    assert policy.input_value()=='missing' and start.input_value()==end.input_value()==''
+    start.select_option('start');end.select_option('end')
+    page.get_by_label('Duration units').select_option('milliseconds')
+    page.get_by_role('button',name='Preview operation').click()
+    page.wait_for_function('workbench.getOperations().length===1')
+    assert 'duration:1' in page.evaluate('workbench.getLayout()')
+    page.get_by_role('button',name='Next page').click()
+    page.wait_for_function("document.querySelector('.matrix-pagination').innerText.includes('Page 2 of 2')")
+    page.get_by_text('Interval diagnostics — Elapsed (milliseconds)',exact=True).click()
+    diag=page.get_by_label('Transformation diagnostics')
+    assert 'Counts cover all 4 rows' in diag.inner_text()
+    assert 'Row 4: End precedes start' in diag.inner_text()
+    assert diag.get_by_text('Row 4: End precedes start',exact=True).get_attribute('title')=='r4'
+    page.locator('.matrix-grid tbody tr').first.locator('td').last.dblclick()
+    assert 'read-only' in page.locator('#matrix > [role=status]').inner_text()
+    assert page.get_by_label('Edit working cell').count()==0
+    page.get_by_role('button',name='Finalize extraction').click()
+    page.wait_for_function('!!workbench.getExport()')
+    out=page.evaluate('workbench.getExport()')
+    assert out['manifest']['provenance']['diagnostics'][0]['counts']['negative']==1
+    assert out['manifest']['columns'][-1]['unit']=='milliseconds'
+    assert s==before
+    page.get_by_role('button',name='Reset working matrix').click()
+    page.wait_for_function('workbench.getOperations().length===0')
+    assert start.input_value()==end.input_value()==''

@@ -22,14 +22,24 @@ export function mountMatrixWorkbench(root, {source, preview, finalize, pageSize=
   const start=select('Start column'), end=select('End column'), target=select('Target column'), row=select('Row ID');
   const title=input('New column title'), mode=select('Temporal format',[['timestamp','ISO timestamp'],['time_of_day','Clock time']]);
   const unit=select('Duration units',['milliseconds','seconds','minutes','hours'].map(v=>[v,v]));unit.value='seconds';
-  const negative=select('Negative interval policy',[['missing','Flag as missing'],['keep','Keep signed value'],['next_day','Next day (clock only)']]);
+  const negative=select('Negative interval policy');
+  const durationHelp=el('p','Select the start and end columns yourself. Use ISO timestamps or clock times. Naive timestamps are wall-clock values; no timezone is inferred. Empty or invalid temporal text and incompatible timezones produce missing durations. Negative intervals are missing by default; no rollover is inferred.');
+  durationHelp.className='matrix-note';
   const semantic=select('Statistical type'), value=input('Cell value'), nullValue=input('Set explicit null','checkbox');
   const durationFields=el('div'), targetFields=el('div'), nameField=labelled('New title',title), typeField=labelled('Type',semantic), cellFields=el('div');
-  for(const [label,node] of [['Start',start],['End',end],['Format',mode],['Units',unit],['Negative intervals',negative]]) durationFields.append(labelled(label,node));
+  durationFields.append(durationHelp);
+  for(const [label,node] of [['Format',mode],['Start',start],['End',end],['Units',unit],['Negative intervals',negative]]) durationFields.append(labelled(label,node));
   targetFields.append(labelled('Column',target));cellFields.append(labelled('Row',row),labelled('Value',value),labelled('Null',nullValue));
   const types={text:['nominal','ordinal','binary','identifier','free_text','timestamp','date','time_of_day'],integer:['continuous','discrete','count','nominal','ordinal','binary','identifier','duration','timestamp'],number:['continuous','discrete','count','nominal','ordinal','binary','identifier','duration','timestamp'],boolean:['binary','nominal']};
   function updateOperation(){const k=operation.value;durationFields.hidden=k!=='derive_duration';targetFields.hidden=k==='derive_duration';nameField.hidden=!['derive_duration','rename_column'].includes(k);typeField.hidden=k!=='declare_type';cellFields.hidden=k!=='set_cells';const c=state?.columns.find(c=>c.id===target.value);fill(semantic,['unspecified',...(types[c?.kind]||[])].map(v=>[v,v]));}
+  function updateDurationChoices(reset=false){
+    const temporal=state?.columns.filter(c=>c.kind==='text'&&['unspecified',mode.value].includes(c.statistical_type||'unspecified')).map(c=>[c.id,c.title])||[];
+    fill(start,[['','Choose start column…'],...temporal]);fill(end,[['','Choose end column…'],...temporal]);
+    fill(negative,[['missing','Flag as missing (default)'],['keep','Keep signed value'],...(mode.value==='time_of_day'?[['next_day','Explicitly assume next day for negative clock intervals']]:[])]);
+    if(reset){start.value='';end.value='';negative.value='missing';}
+  }
   operation.addEventListener('change',updateOperation);target.addEventListener('change',updateOperation);
+  mode.addEventListener('change',()=>updateDurationChoices(true));
   function makeOp(){
     const k=operation.value;
     if(k==='derive_duration'){
@@ -44,6 +54,7 @@ export function mountMatrixWorkbench(root, {source, preview, finalize, pageSize=
   function parseCell(cid, raw, explicitNull=false){
     const col=state.columns.find(c=>c.id===cid);let v=raw;
     if(!col)throw Error('Unknown working column');
+    if(col.derivation)throw Error('Derived duration values are read-only; undo the derivation to change its inputs');
     if(explicitNull)v=null;
     else if(col.kind!=='text'){
       if(col.kind==='boolean'){if(!['true','false'].includes(v))throw Error('Boolean must be true or false');v=v==='true';}
@@ -90,7 +101,9 @@ export function mountMatrixWorkbench(root, {source, preview, finalize, pageSize=
   function beginEdit(initial){
     if(busy||editing||!active)return;
     const {r,c}=active, td=cellAt(r,c), cid=layout[c], old=state.rows[r].values[cid];
-    if(!td)return;editing=true;controls();
+    if(!td)return;
+    if(state.columns.find(col=>col.id===cid)?.derivation){status.textContent='Derived duration values are read-only; undo the derivation to change its inputs';return;}
+    editing=true;controls();
     const field=el('textarea');field.setAttribute('aria-label','Edit working cell');field.value=initial===undefined?String(old??''):initial;
     let touched=initial!==undefined;field.addEventListener('input',()=>{touched=true;});
     td.replaceChildren(field);field.focus();if(initial===undefined)field.select();
@@ -107,7 +120,7 @@ export function mountMatrixWorkbench(root, {source, preview, finalize, pageSize=
   }
   function copyRange(){const range=selectedRange();if(!range)return '';const values=[];for(let r=range.r1;r<=range.r2;r++){values.push(layout.slice(range.c1,range.c2+1).map(id=>String(state.rows[r].values[id]??'')));}return formatMatrixTSV(values);}
   const copyButton=button('Copy range',async()=>{try{await navigator.clipboard.writeText(copyRange());status.textContent='Range copied as plain TSV; missing cells copy as blank.';}catch(e){status.textContent='Clipboard unavailable; use Ctrl/Cmd+C on selected cells.';}});
-  const editNull=button('Set selected cells to null',()=>{const a=selectedRange();if(!a)return;const edits=[];for(let r=a.r1;r<=a.r2;r++)for(let c=a.c1;c<=a.c2;c++)edits.push(editAt(r,c,'',true));submitEdits(edits);});
+  const editNull=button('Set selected cells to null',()=>{const a=selectedRange();if(!a)return;try{const edits=[];for(let r=a.r1;r<=a.r2;r++)for(let c=a.c1;c<=a.c2;c++)edits.push(editAt(r,c,'',true));submitEdits(edits);}catch(e){status.textContent=e.message;}});
   grid.addEventListener('copy',e=>{if(busy||editing||!active||!e.clipboardData)return;e.preventDefault();e.clipboardData.setData('text/plain',copyRange());});
   grid.addEventListener('paste',e=>{
     if(busy||editing||!active||!e.clipboardData)return;e.preventDefault();
@@ -128,7 +141,7 @@ export function mountMatrixWorkbench(root, {source, preview, finalize, pageSize=
   });
   function renderGrid(){
     const byId=new Map(state.columns.map(c=>[c.id,c]));const head=el('thead'), header=el('tr');header.append(el('th','Row'));
-    for(const id of layout)header.append(el('th',byId.get(id).title));head.append(header);const body=el('tbody');
+    for(const id of layout){const col=byId.get(id),th=el('th',col.title);if(col.derivation)th.title=`Derived duration (${col.unit}); read-only values`;header.append(th);}head.append(header);const body=el('tbody');
     state.rows.forEach((r,i)=>{const tr=el('tr');const label=el('th',String(state.page*state.page_size+i+1));label.title=r.id;tr.append(label);
       layout.forEach((id,j)=>{const present=Object.hasOwn(r.values,id), v=r.values[id];const td=el('td',!present?'—':v===null?'∅':String(v));
         td.classList.toggle('matrix-missing',!present||v===null);td.title=!present?'Absent':v===null?'Explicit null':v===''?'Empty text':String(v);td.tabIndex=0;td.dataset.row=i;td.dataset.col=j;
@@ -140,9 +153,21 @@ export function mountMatrixWorkbench(root, {source, preview, finalize, pageSize=
   }
   function render(rebuild=true){
     if(rebuild){inspector?.destroy();const ids=state.columns.map(c=>c.id);inspector=mountMatrixColumnInspector(inspectorRoot,state.profile,{initialLayout:{order:[...layout,...ids.filter(id=>!layout.includes(id))],selected:layout},onApply:proposal=>{if(busy||!equalSource(proposal.source,state.working_source))throw Error('Stale working layout');layout=[...proposal.column_ids];active=anchor=null;invalidate();renderGrid();}});}
-    const options=state.columns.map(c=>[c.id,c.title]);fill(target,options);const temporal=state.columns.filter(c=>c.kind==='text'&&['unspecified','timestamp','time_of_day'].includes(c.statistical_type||'unspecified')).map(c=>[c.id,c.title]);fill(start,temporal);fill(end,temporal);fill(row,state.rows.map((r,i)=>[r.id,`Row ${state.page*state.page_size+i+1}`]));updateOperation();
+    const options=state.columns.map(c=>[c.id,c.title]);fill(target,options);updateDurationChoices();fill(row,state.rows.map((r,i)=>[r.id,`Row ${state.page*state.page_size+i+1}`]));updateOperation();
     recipe.replaceChildren(...ops.map(op=>el('li',`${op.op}: ${op.title||op.column_id||`${op.edits?.length||0} cell edits`}`)));
-    diagnostics.replaceChildren(...state.diagnostics.map(d=>el('li',`${d.op}${d.counts?': '+Object.entries(d.counts).map(([k,v])=>`${k}: ${v}`).join(', '):''}`)));
+    const pageRows=new Map(state.rows.map((r,i)=>[r.id,state.page*state.page_size+i+1]));
+    const issueLabels={absent:'Absent start or end observation',null:'Null start or end observation',invalid:'Invalid or empty temporal text',mixed_timezone:'Mixed offset-aware and naive timestamps',negative:'End precedes start'};
+    diagnostics.replaceChildren(...state.diagnostics.map(d=>{
+      const item=el('li',`${d.op}${d.counts?': '+Object.entries(d.counts).map(([k,v])=>`${k}: ${v}`).join(', '):''}`);
+      if(d.op==='derive_duration'){
+        const col=state.columns.find(c=>c.id===d.column_id), op=col?.derivation;
+        const details=el('details');details.append(el('summary',`Interval diagnostics — ${col?.title||d.column_id} (${col?.unit||''})`));
+        details.append(el('p',`Counts cover all ${state.profile.coverage.row_count} rows. Negative intervals may overlap computed or rollover counts. Policy: ${op?.negative_policy||'unknown'}. All issue identities are retained in the extraction provenance.`));
+        const issues=(d.issues||[]).filter(issue=>pageRows.has(issue.row_id));
+        details.append(el('p',`${issues.length} flagged intervals on this display page.`));
+        const list=el('ul');for(const issue of issues){const rowIssue=el('li',`Row ${pageRows.get(issue.row_id)}: ${issueLabels[issue.code]||issue.code}`);rowIssue.title=issue.row_id;list.append(rowIssue);}details.append(list);item.append(details);
+      }return item;
+    }));
     renderGrid();
   }
   async function refresh(proposed,page,clear=false,action='page',initial=null){
@@ -156,6 +181,7 @@ export function mountMatrixWorkbench(root, {source, preview, finalize, pageSize=
       if(clear||!state)layout=ids;else layout=[...layout.filter(id=>ids.includes(id)),...ids.filter(id=>!oldIds.has(id))];
       if(action==='undo')redoStack.push(ops.at(-1));else if(action==='redo')redoStack.pop();else if(action==='edit'||action==='reset')redoStack=[];
       if(!state||state.page!==result.page||clear)active=anchor=null;
+      if(clear){start.value='';end.value='';negative.value='missing';}
       state=result;ops=workbenchClone(result.operations);invalidate();render(rebuild);status.textContent='Working preview updated. Original source unchanged.';
     }catch(e){if(!dead)status.textContent=e.message;}finally{busy=false;if(!dead){controls();if(refocus&&active)cellAt(active.r,active.c)?.focus({preventScroll:true});}}
   }
