@@ -18,6 +18,9 @@ from .matrix_transform import (
 
 from .matrix_inspector import MATRIX_COLUMN_PROFILE_SCHEMA, matrix_column_profile
 
+from .matrix_delimited import (MATRIX_NULL_ENCODING_SCHEMA, matrix_null_encoding,
+                               encode_matrix_value, decode_matrix_delimited_records)
+
 from .matrix_workbench import (MATRIX_WORKBENCH_PREVIEW_SCHEMA, MATRIX_EXPORT_SCHEMA,
                                matrix_workbench_preview, matrix_workbench_export)
 
@@ -45,6 +48,8 @@ __all__ = [
     "runtime_policy_snapshot", "external_decision", "require_external",
     "TABLE_CONTRACT_VERSION", "TableContractError", "select_view",
     "static_asset", "validate_snapshot", "__version__",
+    "MATRIX_NULL_ENCODING_SCHEMA", "matrix_null_encoding",
+    "encode_matrix_value", "decode_matrix_delimited_records",
     "MATRIX_WORKBENCH_PREVIEW_SCHEMA", "MATRIX_EXPORT_SCHEMA",
     "matrix_workbench_preview", "matrix_workbench_export",
     "MATRIX_COLUMN_PROFILE_SCHEMA", "matrix_column_profile",

@@ -11,13 +11,14 @@ from hashlib import sha256
 from io import StringIO
 
 from .matrix_inspector import matrix_column_profile
+from .matrix_delimited import (MATRIX_EXPORT_SCHEMA, MATRIX_NULL_ENCODING_SCHEMA,
+                               encode_matrix_value, matrix_null_encoding)
 from .matrix_transform import (_fields, preview_matrix_transformations,
                                matrix_transformation_plan, extract_transformed_matrix)
 from .matrix_working import _complete
 from .table_view import TableContractError, _text
 
 MATRIX_WORKBENCH_PREVIEW_SCHEMA = "pah-shared.matrix-workbench-preview@1"
-MATRIX_EXPORT_SCHEMA = "pah-shared.matrix-delimited-export@1"
 
 
 def _source(snapshot, source):
@@ -51,16 +52,20 @@ def matrix_workbench_preview(snapshot: dict, request: dict) -> dict:
             'rows': deepcopy(w['rows'][page * size:(page + 1) * size])}
 
 
-def matrix_workbench_export(snapshot: dict, request: dict) -> dict:
+def matrix_workbench_export(snapshot: dict, request: dict, *, value_encoding: str | None = None) -> dict:
     """Finalize the exact previewed recipe/layout into raw CSV/TSV + a sidecar.
 
     CSV cannot distinguish absent, null and empty text; the manifest records
     the missing cell positions and stable identities, as well as the checksum.
-    Text is preserved verbatim (including spreadsheet formula-like strings).
+    The default remains the legacy blank-cell + sidecar format. Owners can
+    opt into MATRIX_NULL_ENCODING_SCHEMA for explicit null/empty tokens.
+    Text is preserved (including spreadsheet formula-like strings).
     """
     _fields(request, ('source', 'working_source', 'operations', 'column_ids', 'row_ids', 'format'),
             'workbench export request')
     s = _source(snapshot, request['source'])
+    if value_encoding not in (None, MATRIX_NULL_ENCODING_SCHEMA):
+        raise TableContractError('Unsupported matrix value encoding')
     fmt = request['format']
     if fmt not in ('csv', 'tsv'):
         raise TableContractError('Matrix export format must be csv or tsv')
@@ -87,7 +92,7 @@ def matrix_workbench_export(snapshot: dict, request: dict) -> dict:
                 absent.append([i, j])
             elif values[cid] is None:
                 null.append([i, j])
-            line.append(_text(values.get(cid)))
+            line.append(encode_matrix_value(values.get(cid)) if value_encoding else _text(values.get(cid)))
         writer.writerow(line)
     content = buffer.getvalue()
     manifest = {'schema': MATRIX_EXPORT_SCHEMA, 'format': fmt, 'encoding': 'utf-8',
@@ -95,4 +100,6 @@ def matrix_workbench_export(snapshot: dict, request: dict) -> dict:
                 'columns': columns, 'row_ids': [r['id'] for r in rows],
                 'missing_cells': {'index_base': 0, 'absent': absent, 'null': null},
                 'provenance': final['provenance']}
+    if value_encoding:
+        manifest['null_encoding'] = matrix_null_encoding()
     return {'schema': MATRIX_EXPORT_SCHEMA, 'text': content, 'manifest': manifest}
