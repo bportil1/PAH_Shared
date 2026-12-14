@@ -1,7 +1,7 @@
 # PAH_Shared
 
 **Offline scientific presentation components and contracts**  
-**Version:** 0.4.0 · **Python:** 3.10+  
+**Version:** 0.4.1 · **Python:** 3.10+\
 **Prepared & authored by:** **Bryan Portillo** (documentation)
 
 PAH_Shared is a standalone, host-independent Python and browser library for rendering scientific results consistently across research applications. Its Python table-contract validator and locally packaged JavaScript/CSS components can be used without launching PAH, a scientific engine, or a separate server. The consuming application owns the data, the scientific meaning of values, write permissions, and persistence.
@@ -15,6 +15,7 @@ PAH_Shared is a standalone, host-independent Python and browser library for rend
 | Scientific plots | Validated plot models and local SVG rendering |
 | Graphs and hierarchy | Validated graph/hierarchy models, SVG/DOM rendering, and an interactive graph view with navigation and inspection |
 | Read-only matrix | Browser styling and supporting read-only matrix representation |
+| Runtime policy contract | Read-only PAH external permission checks for owner-controlled external operations |
 | Local distribution | A Python package that includes its `.mjs` and `.css` assets for offline use |
 
 **Interface boundary:** PAH_Shared does not conduct training, calculate scientific conclusions, manage repositories, or store research data. A consumer supplies validated snapshots and implements any writes or expensive full-data queries.

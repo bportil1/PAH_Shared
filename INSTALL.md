@@ -1,7 +1,7 @@
 # PAH_Shared — Installation Guide
 
 **PREPARED & AUTHORED BY BRYAN PORTILLO**  
-**Edition:** December 2026 · PAH_Shared 0.4.0
+**Edition:** December 2026 · PAH_Shared 0.4.1
 
 ## Requirements
 
@@ -30,7 +30,7 @@ python -c 'import pah_shared; print(pah_shared.__version__)'
 python -m pip wheel --no-index --no-deps --no-build-isolation -w dist .
 ```
 
-Install the resulting `pah_shared-0.4.0-*.whl` into each consuming application's virtual environment with `python -m pip install --no-index --no-deps /path/to/pah_shared-0.4.0-*.whl` (substitute the actual wheel file).
+Install the resulting `pah_shared-0.4.1-*.whl` into each consuming application's virtual environment with `python -m pip install --no-index --no-deps /path/to/pah_shared-0.4.1-*.whl` (substitute the actual wheel file).
 
 The wheel packages the `.mjs` and `.css` assets under `pah_shared/static/`. Use `importlib.resources` or the supported `pah_shared.static_asset(...)` interface to retrieve the embedded resources. Serve those assets on the consumer's **local** static path.
 

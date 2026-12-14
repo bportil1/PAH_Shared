@@ -2,7 +2,7 @@
 
 **PREPARED & AUTHORED BY BRYAN PORTILLO**  
 **Audience:** Research software integrators, application developers, and scientific users  
-**Edition:** December 2026 · Source-aligned to PAH_Shared 0.4.0
+**Edition:** December 2026 · Source-aligned to PAH_Shared 0.4.1
 
 ## 1. Purpose and responsibilities
 
@@ -154,3 +154,61 @@ For installation, offline packaging, and local consumer update commands, see [IN
 Documentation prepared and authored by **Bryan Portillo**. The package's shared graph interface has a documented relationship to earlier pyPIQUE graph code; technical presentation components should not be treated as ownership claims over underlying scientific frameworks or third-party work.
 
 *PAH_Shared documentation | User and Consumer Manual*
+
+## INT-01-03D.1 — External communication runtime contract
+
+PAH Core owns the host policy; PAH_Shared 0.4.1 exposes the read-only
+`pah_shared.runtime_policy` API (contract version 1). No PAH installation or
+network client dependency is required to import it. For an actual external
+operation, consumers must call the gate **before every request or transfer**:
+
+```python
+from pah_shared.runtime_policy import ExternalPolicyError, require_external
+
+# Inside the owner service, immediately before the actual external request:
+require_external("research_service", standalone_allow_external=False)
+# The owning service performs its existing request here, only if permitted.
+```
+
+For a standalone application, `standalone_allow_external` can be an explicit
+boolean supplied by the owner's existing permission/consent workflow (default
+False). It has no effect on managed permission. Do not add a second PAH policy
+store or pass a hard-coded True to bypass owner consent. A partial managed
+binding (including a host or module instance marker) cannot fall back to
+standalone behavior. Local file access, scientific computation, and verified
+loopback communication do not require an external permission check; unknown
+or unverified destinations must not be treated as local. Redirects, retries,
+subprocess transfers and other secondary network paths need their own checks.
+
+The supported operation/transport pairs are `git_acquisition`, `git_refresh`,
+`workspace_git` (each with explicit `ssh` or `https`), and
+`dependency_download`, `browser_asset_download`, `system_tool_download`,
+`research_service`, `application_service` (each with no transport argument).
+The operation names follow PAH Core's INT-01-03D policy catalog. Unknown pairs
+fail closed. Existing owner checks and transport/destination restrictions
+still apply.
+
+`runtime_policy_snapshot()` reports scope, validation, host permission, launch
+permission, current and launch revisions, revision changes, inherited offline
+restrictions and blockers. `external_decision()` returns a decision without
+performing an operation. `require_external()` raises `ExternalPolicyError`
+(a `PermissionError`) with a safe `decision` dictionary on denial. Neither
+method writes policy metadata or contacts a service. Do not cache approvals,
+and do not log raw policy bindings, request URLs or credentials in diagnostics.
+
+Managed processes receive `PAH_EXTERNAL_POLICY_FILE`,
+`PAH_EXTERNAL_POLICY_REVISION`, and `PAH_EXTERNAL_POLICY_ALLOW` from PAH Core.
+Each decision reopens the canonical file and validates its exact schema and
+revision. Missing, unreadable, malformed or partially bound policies deny.
+A live denial takes effect at the next guarded operation, including when a
+previously permitted runtime remains running. A runtime launched with denial
+cannot be promoted by a file change: restart is needed to reconsider launch
+restrictions. `PAH_LOCAL_ONLY`, `PIP_NO_INDEX`, and `GIT_ALLOW_PROTOCOL` retain
+their restrictive semantics. PAH's isolated recipes remain offline even when
+host permission is enabled. A changed revision alone does not grant permission.
+
+This is cooperative application-level enforcement, not a firewall, revocation
+of in-flight I/O, or a guarantee that unmodified owners obey it. Each owner
+must integrate the gate at the actual external I/O boundary and test denial,
+permission and revocation. Do not expose environment mutation or standalone
+permission flags as a way to override managed policy.

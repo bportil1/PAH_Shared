@@ -21,7 +21,12 @@ from .matrix_inspector import MATRIX_COLUMN_PROFILE_SCHEMA, matrix_column_profil
 from .matrix_workbench import (MATRIX_WORKBENCH_PREVIEW_SCHEMA, MATRIX_EXPORT_SCHEMA,
                                matrix_workbench_preview, matrix_workbench_export)
 
-__version__ = "0.4.0"
+from .runtime_policy import (
+    RUNTIME_POLICY_CONTRACT_VERSION, ExternalPolicyError,
+    runtime_policy_snapshot, external_decision, require_external,
+)
+
+__version__ = "0.4.1"
 TABLE_CONTRACT_VERSION = "1.0"
 
 
@@ -36,6 +41,8 @@ def static_asset(name: str):
 
 
 __all__ = [
+    "RUNTIME_POLICY_CONTRACT_VERSION", "ExternalPolicyError",
+    "runtime_policy_snapshot", "external_decision", "require_external",
     "TABLE_CONTRACT_VERSION", "TableContractError", "select_view",
     "static_asset", "validate_snapshot", "__version__",
     "MATRIX_WORKBENCH_PREVIEW_SCHEMA", "MATRIX_EXPORT_SCHEMA",
