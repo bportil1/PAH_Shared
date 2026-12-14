@@ -223,3 +223,28 @@ def test_invalid_blur_and_failed_owner_edit_do_not_advance_selection(browser_pag
     assert start.inner_text()=='2026-12-09T08:00:00Z'
     assert page.evaluate('workbench.getOperations().length')==1
     assert s==before
+
+
+def test_download_names_and_manifest_binding(browser_page, tmp_path):
+    import hashlib
+    page = browser_page
+    s, before, exports = mount(page)
+    for fmt in ('csv', 'tsv'):
+        page.get_by_label('Export format', exact=True).select_option(fmt)
+        page.get_by_role('button', name='Finalize extraction').click()
+        with page.expect_download() as item:
+            page.get_by_role('button', name=f'Download {fmt.upper()}', exact=True).click()
+        table = item.value
+        assert table.suggested_filename == f'matrix.{fmt}'
+        path = tmp_path / table.suggested_filename
+        table.save_as(path)
+        with page.expect_download() as item:
+            page.get_by_role('button', name='Download matrix manifest JSON', exact=True).click()
+        companion = item.value
+        assert companion.suggested_filename == f'{path.name}.matrix.json'
+        sidecar = tmp_path / companion.suggested_filename
+        companion.save_as(sidecar)
+        manifest = json.loads(sidecar.read_text(encoding='utf-8'))
+        assert manifest['format'] == fmt
+        assert manifest['sha256'] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert s == before and len(exports) == 2
