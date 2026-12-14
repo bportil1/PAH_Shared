@@ -2,7 +2,7 @@
 export const MATRIX_COLUMN_PROFILE_SCHEMA = 'pah-shared.matrix-column-profile@1';
 const kinds = new Set(['text', 'integer', 'number', 'boolean']);
 const types = {
-  text: ['nominal','ordinal','binary','identifier','free_text','timestamp','date','time_of_day'],
+  text: ['continuous','discrete','count','nominal','ordinal','binary','identifier','free_text','timestamp','date','time_of_day'],
   integer: ['continuous','discrete','count','nominal','ordinal','binary','identifier','duration','timestamp'],
   number: ['continuous','discrete','count','nominal','ordinal','binary','identifier','duration','timestamp'],
   boolean: ['binary','nominal'],
@@ -149,5 +149,5 @@ export function mountMatrixColumnInspector(root, payload, {onApply, initialLayou
   search.addEventListener('input',render);
   grouping.addEventListener('change',()=>{group=grouping.value==='none'?null:grouping.value;if(group)model.group(group);else model.setOrder(p.columns.map(c=>c.column_id));sort.value='layout';render();});
   root.replaceChildren(heading,scope,toolbar,wrap,details,preview,output,moves,groupMoves,apply,status);render();
-  return {getLayout:()=>model.layout(),destroy:()=>root.replaceChildren()};
+  return {getLayout:()=>model.layout(),getProposal:()=>({order:model.order(),selected:model.layout().column_ids}),destroy:()=>root.replaceChildren()};
 }

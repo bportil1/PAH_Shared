@@ -163,3 +163,63 @@ def test_duration_requires_manual_columns_and_exposes_page_issues(browser_page):
     page.get_by_role('button',name='Reset working matrix').click()
     page.wait_for_function('workbench.getOperations().length===0')
     assert start.input_value()==end.input_value()==''
+
+
+def test_type_controls_pending_layout_and_blur_compatibility(browser_page):
+    page=browser_page;s,before,exports=mount(page)
+    # Existing declarations are shown on target changes; no stale choice.
+    page.get_by_label('Operation',exact=True).select_option('declare_type')
+    target=page.get_by_label('Target column'); semantic=page.get_by_label('Statistical type',exact=True)
+    target.select_option('start'); assert semantic.input_value()=='timestamp'
+    target.select_option('candidate'); assert semantic.input_value()=='unspecified'
+    semantic.select_option('continuous')
+    # Propose a different order without applying it.
+    page.get_by_label('Select Start (start)',exact=True).uncheck()
+    page.get_by_label('Column to move').select_option('samples')
+    page.get_by_role('button',name='Move column earlier').click()
+    original=page.evaluate('workbench.getLayout()')
+    page.get_by_role('button',name='Preview operation').click()
+    page.wait_for_function('workbench.getOperations().length===1')
+    assert semantic.input_value()=='continuous'
+    assert not page.get_by_label('Select Start (start)',exact=True).is_checked()
+    assert page.evaluate('workbench.getLayout()')==original
+    page.get_by_role('button',name='Use proposed column layout').click()
+    assert page.evaluate('workbench.getLayout()')==['candidate','samples','distance','end']
+    first=page.locator('.matrix-grid tbody td').first
+    first.dblclick(); page.get_by_label('Edit working cell').fill('1.25')
+    # Moving focus outside the grid commits, matching the old editor.
+    page.get_by_label('Edit working cell').evaluate('e=>e.blur()')
+    page.wait_for_function('workbench.getOperations().length===2')
+    assert first.inner_text()=='1.25'
+    first.dblclick(); page.get_by_label('Edit working cell').fill('discard me')
+    page.get_by_label('Edit working cell').press('Escape')
+    assert first.inner_text()=='1.25'
+    assert page.evaluate('workbench.getOperations().length')==2
+    page.get_by_role('button',name='Finalize extraction').click()
+    page.wait_for_function('!!workbench.getExport()')
+    assert exports[-1]['column_ids']==['candidate','samples','distance','end']
+    assert s==before
+
+
+def test_invalid_blur_and_failed_owner_edit_do_not_advance_selection(browser_page):
+    page=browser_page;s,before,exports=mount(page)
+    numeric=page.locator('.matrix-grid tbody td').nth(1)
+    numeric.dblclick(); field=page.get_by_label('Edit working cell'); field.fill('invalid')
+    field.evaluate('e=>e.blur()')
+    assert field.get_attribute('aria-invalid')=='true'
+    assert page.evaluate('workbench.getOperations().length')==0
+    field.press('Escape')
+    assert numeric.inner_text()=='0.15'
+    # Duration inputs are protected by authoritative replay after derivation.
+    page.get_by_label('Start column',exact=True).select_option('start')
+    page.get_by_label('End column',exact=True).select_option('end')
+    page.get_by_label('New column title').fill('Elapsed')
+    page.get_by_role('button',name='Preview operation').click()
+    page.wait_for_function('workbench.getOperations().length===1')
+    start=page.locator('.matrix-grid tbody td').nth(3)
+    start.dblclick(); field=page.get_by_label('Edit working cell'); field.fill('2026-12-09T08:00:01Z'); field.press('Enter')
+    page.wait_for_function("document.querySelector('#matrix > [role=status]').innerText.includes('duration inputs')")
+    assert start.get_attribute('aria-selected')=='true'
+    assert start.inner_text()=='2026-12-09T08:00:00Z'
+    assert page.evaluate('workbench.getOperations().length')==1
+    assert s==before

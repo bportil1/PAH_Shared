@@ -91,7 +91,7 @@ def test_constant_near_constant_and_empty():
 
 def test_incompatible_type_declaration_and_bad_plan():
     s = fixture()
-    s['columns'][0]['statistical_type'] = 'continuous'
+    s['columns'][0]['statistical_type'] = 'duration'
     with pytest.raises(TableContractError, match='statistical_type'):
         profile_matrix_columns(s)
     plan = matrix_extraction_plan(s, column_ids=['samples'])

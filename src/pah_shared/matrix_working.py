@@ -17,8 +17,9 @@ MATRIX_EXTRACTION_SCHEMA = "pah-shared.matrix-extraction@1"
 
 # Storage kinds are the existing table-v1 kinds. Statistical meaning is a
 # separate, explicit declaration; observed cardinality alone cannot assign it.
+# Numeric declarations on lossless text are metadata, not value conversion.
 _STATISTICAL_TYPES = {
-    "text": {"nominal", "ordinal", "binary", "identifier", "free_text", "timestamp", "date", "time_of_day"},
+    "text": {"continuous", "discrete", "count", "nominal", "ordinal", "binary", "identifier", "free_text", "timestamp", "date", "time_of_day"},
     "integer": {"continuous", "discrete", "count", "nominal", "ordinal", "binary", "identifier", "duration", "timestamp"},
     "number": {"continuous", "discrete", "count", "nominal", "ordinal", "binary", "identifier", "duration", "timestamp"},
     "boolean": {"binary", "nominal"},
