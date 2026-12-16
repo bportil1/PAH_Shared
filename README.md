@@ -1,7 +1,7 @@
 # PAH_Shared
 
 **Offline scientific presentation components and contracts**  
-**Version:** 0.4.1 · **Python:** 3.10+\
+**Version:** 0.4.2 · **Python:** 3.10+\
 **Prepared & authored by:** **Bryan Portillo** (documentation)
 
 PAH_Shared is a standalone, host-independent Python and browser library for rendering scientific results consistently across research applications. Its Python table-contract validator and locally packaged JavaScript/CSS components can be used without launching PAH, a scientific engine, or a separate server. The consuming application owns the data, the scientific meaning of values, write permissions, and persistence.
@@ -68,3 +68,16 @@ For detailed contracts and consumer integration guidance, see [USER_MANUAL.md](U
 This release documentation is prepared and authored by **Bryan Portillo**. The shared interactive graph implementation adapts some graphical interaction techniques from prior pyPIQUE source; the relationship and original-source attribution must remain accurate. PAH_Shared does not claim ownership of prior frameworks or scientific methods through its presentation interfaces.
 
 *PAH_Shared documentation · Release-facing overview*
+
+### Reusable Lab Workflow Rail (LCF-01)
+
+Load `lab_workflow_rail.css` and import `mountLabWorkflowRail` from the packaged
+`lab_workflow_rail.mjs` resource using `static_asset`. Mount into a caller-owned
+`aside` within a `.lab-mode` layout; set `--lab-layout-height` if needed. The
+controller accepts display-only step descriptors, selected/recommended IDs,
+selection/refresh/collapse callbacks, and optional DOM IDs. `render` updates
+the rail; `setCollapsed` synchronizes it with owner state; `destroy` releases
+listeners and permits remounting. The consumer owns status semantics, domain
+configuration, workspace state, launches, artifact handling and callbacks.
+No network or PAH runtime is required. See the browser acceptance test for
+a second, independent Lab configuration.

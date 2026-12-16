@@ -2,7 +2,7 @@
 
 **PREPARED & AUTHORED BY BRYAN PORTILLO**  
 **Audience:** Research software integrators, application developers, and scientific users  
-**Edition:** December 2026 · Source-aligned to PAH_Shared 0.4.1
+**Edition:** December 2026 · Source-aligned to PAH_Shared 0.4.2
 
 ## 1. Purpose and responsibilities
 

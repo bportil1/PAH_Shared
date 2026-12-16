@@ -11,6 +11,7 @@ from pah_shared import static_asset
     "matrix.css", "matrix_editor.mjs", "matrix_inspector.mjs", "matrix_workbench.mjs", "readonly_matrix.css", "readonly_matrix.mjs", "plot_adapter.mjs",
     "graph_adapter.mjs", "hierarchy_adapter.mjs",
     "interactive_graph_view.mjs", "interactive_graph_view.css",
+    "lab_workflow_rail.mjs", "lab_workflow_rail.css",
 ])
 def test_public_assets_are_packaged_and_readable(name):
     resource = static_asset(name)
