@@ -14,3 +14,10 @@
 .hdm-viewer-table-scroll th,.hdm-viewer-table-scroll td{padding:.45rem;border:1px solid var(--border,#888);text-align:left;overflow-wrap:anywhere}
 .hdm-viewer-table-scroll td[data-state="absent"]{font-style:italic;opacity:.65}
 .hdm-viewer-raw{max-height:28rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+/* HDM-05: subtree selection is distinct from current viewing/editing. */
+.hdm-viewer-selection{margin-top:.75rem;padding:.75rem;border:1px solid var(--border,#888);border-radius:.4rem}
+.hdm-viewer-selection button{margin:.15rem .4rem .15rem 0}
+.hdm-viewer-selection h4,.hdm-viewer-selection h5{margin:.4rem 0}
+.hdm-viewer-preview{overflow-wrap:anywhere}
+.hdm-viewer-preview ul{max-height:12rem;overflow:auto;margin:.4rem 0;padding-left:1.5rem}
+.hdm-viewer-preview li{font-size:.85rem;margin:.25rem 0}
