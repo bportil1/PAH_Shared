@@ -3,7 +3,7 @@ import {mountMatrixColumnInspector, validateMatrixColumnProfile} from './matrix_
 import {parseMatrixTSV, formatMatrixTSV} from './matrix_editor.mjs';
 const workbenchClone = x => JSON.parse(JSON.stringify(x));
 const equalSource = (a,b) => a && b && ['owner','artifact_id','revision'].every(k=>a[k]===b[k]);
-export function mountMatrixWorkbench(root, {source, preview, finalize, register, pageSize=50, initialPreview=null, allowDuration=true}={}) {
+export function mountMatrixWorkbench(root, {source, preview, finalize, register, onInspect=null, pageSize=50, initialPreview=null, allowDuration=true}={}) {
   if (!root || typeof root.replaceChildren!=='function' || typeof preview!=='function' || typeof finalize!=='function') throw new TypeError('Working matrix requires owner preview and finalize callbacks');
   source=workbenchClone(source);
   const doc=root.ownerDocument, el=(tag,text='')=>{const e=doc.createElement(tag);e.textContent=text;return e;};
@@ -71,6 +71,15 @@ export function mountMatrixWorkbench(root, {source, preview, finalize, register,
   const fmt=select('Export format',[['csv','CSV'],['tsv','TSV']]);
   const exportButton=button('Finalize extraction',exportMatrix);
   const registerButton=button('Save as project dataset',registerMatrix);
+  const inspectButton=button('Inspect structured cell',()=>{
+    if(!active||!state||typeof onInspect!=='function'||busy||editing)return;
+    const row=state.rows[active.r], column=state.columns.find(c=>c.id===layout[active.c]);
+    if(!row||!column||column.derivation)return;
+    status.textContent='Inspecting the original source cell (not working edits)…';
+    try {Promise.resolve(onInspect({source:workbenchClone(source),row_id:row.id,column_id:column.id}))
+      .catch(e=>{if(!dead)status.textContent=e.message;});}
+    catch(e){status.textContent=e.message;}
+  });
   const downloads=el('div');
   function download(text,name,type){const url=URL.createObjectURL(new Blob([text],{type}));const a=el('a');a.href=url;a.download=name;doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   function invalidate(){exported=null;downloads.replaceChildren();}
@@ -81,6 +90,7 @@ export function mountMatrixWorkbench(root, {source, preview, finalize, register,
     reset.disabled=locked;prior.disabled=locked||state.page===0;next.disabled=locked||state.page+1>=state.page_count;
     exportButton.disabled=registerButton.disabled=locked||!layout.length;inspectorRoot.inert=busy||editing;grid.inert=busy;
     copyButton.disabled=locked||!active;editNull.disabled=locked||!active;
+    inspectButton.disabled=locked||!active||typeof onInspect!=='function'||!!state?.columns.find(c=>c.id===layout[active?.c])?.derivation;
   }
   function selectedRange(){return active&&anchor?{r1:Math.min(anchor.r,active.r),r2:Math.max(anchor.r,active.r),c1:Math.min(anchor.c,active.c),c2:Math.max(anchor.c,active.c)}:null;}
   const cellAt=(r,c)=>grid.querySelector(`td[data-row="${r}"][data-col="${c}"]`);
@@ -211,7 +221,7 @@ export function mountMatrixWorkbench(root, {source, preview, finalize, register,
   const tools=el('section');tools.className='matrix-working-tools';tools.append(el('h3','Working transformations'),labelled('Operation',operation),durationFields,targetFields,nameField,typeField,cellFields,apply,undo,redo,reset,recipe,diagnostics);
   const nav=el('div');nav.className='matrix-pagination';nav.append(prior,pageLabel,next);
   const exportArea=el('section');exportArea.append(el('h3','Final extraction'),el('p','Exports all source rows in the explicitly applied column layout; paging is inspection only.'),labelled('Format',fmt),exportButton);if(typeof register==='function')exportArea.append(registerButton);exportArea.append(downloads);
-  root.classList.add('ps-matrix-workspace');const gridTools=el('div');gridTools.className='matrix-toolbar';gridTools.append(copyButton,editNull,el('span','Double-click or type to edit; Enter, Tab or leaving the cell commits; Escape cancels. Shift-click or drag selects a range. Paste applies to the visible page only. ∅ denotes explicit null; — denotes absent. Empty text is blank. Clipboard TSV copies missing values as blank; finalized extraction preserves them.'));
+  root.classList.add('ps-matrix-workspace');const gridTools=el('div');gridTools.className='matrix-toolbar';gridTools.append(copyButton,editNull,inspectButton,el('span','Double-click or type to edit; Enter, Tab or leaving the cell commits; Escape cancels. Shift-click or drag selects a range. Paste applies to the visible page only. ∅ denotes explicit null; — denotes absent. Empty text is blank. Clipboard TSV copies missing values as blank; finalized extraction preserves them.'));
   root.replaceChildren(status,inspectorRoot,tools,gridTools,gridWrap,nav,exportArea);updateOperation();const ready=refresh([],0,false,'page',initialPreview);
   return {ready,getLayout:()=>[...layout],getOperations:()=>workbenchClone(ops),getExport:()=>exported&&workbenchClone(exported),destroy:()=>{dead=true;inspector?.destroy();root.replaceChildren();}};
 }

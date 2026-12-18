@@ -1,0 +1,16 @@
+/* HDM-04: local, read-only structured cell browser. Existing matrix styles untouched. */
+.hdm-viewer-header,.hdm-viewer-tabs,.hdm-viewer-breadcrumbs,.hdm-viewer-pagination{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+.hdm-viewer-header{justify-content:space-between}
+.hdm-viewer-breadcrumbs{margin:.5rem 0}
+.hdm-viewer-breadcrumbs button:not(:last-child)::after{content:' / ';color:var(--muted,#777)}
+.hdm-viewer-tabs{margin:.5rem 0}
+.hdm-viewer-tabs button[aria-pressed="true"]{font-weight:700;text-decoration:underline}
+.hdm-viewer-tree{list-style:none;padding-left:.5rem}
+.hdm-viewer-tree li{margin:.45rem 0;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.hdm-viewer-node{text-align:left;overflow-wrap:anywhere}
+.hdm-viewer-content{min-width:0}
+.hdm-viewer-table-scroll{max-width:100%;overflow-x:auto}
+.hdm-viewer-table-scroll table{border-collapse:collapse;width:100%;font-size:.9rem}
+.hdm-viewer-table-scroll th,.hdm-viewer-table-scroll td{padding:.45rem;border:1px solid var(--border,#888);text-align:left;overflow-wrap:anywhere}
+.hdm-viewer-table-scroll td[data-state="absent"]{font-style:italic;opacity:.65}
+.hdm-viewer-raw{max-height:28rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
