@@ -24,6 +24,12 @@ from .matrix_delimited import (MATRIX_NULL_ENCODING_SCHEMA, matrix_null_encoding
 from .matrix_workbench import (MATRIX_WORKBENCH_PREVIEW_SCHEMA, MATRIX_EXPORT_SCHEMA,
                                matrix_workbench_preview, matrix_workbench_export)
 
+from .hierarchical_matrix import (
+    HIERARCHICAL_DATAMATRIX_SCHEMA, HIERARCHICAL_NODE_KINDS,
+    HierarchicalMatrixContractError, validate_hierarchical_matrix,
+    hierarchical_node_path,
+)
+
 from .runtime_policy import (
     RUNTIME_POLICY_CONTRACT_VERSION, ExternalPolicyError,
     runtime_policy_snapshot, external_decision, require_external,
@@ -48,6 +54,9 @@ __all__ = [
     "runtime_policy_snapshot", "external_decision", "require_external",
     "TABLE_CONTRACT_VERSION", "TableContractError", "select_view",
     "static_asset", "validate_snapshot", "__version__",
+    "HIERARCHICAL_DATAMATRIX_SCHEMA", "HIERARCHICAL_NODE_KINDS",
+    "HierarchicalMatrixContractError", "validate_hierarchical_matrix",
+    "hierarchical_node_path",
     "MATRIX_NULL_ENCODING_SCHEMA", "matrix_null_encoding",
     "encode_matrix_value", "decode_matrix_delimited_records",
     "MATRIX_WORKBENCH_PREVIEW_SCHEMA", "MATRIX_EXPORT_SCHEMA",
