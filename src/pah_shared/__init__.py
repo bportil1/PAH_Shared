@@ -30,6 +30,11 @@ from .hierarchical_matrix import (
     hierarchical_node_path,
 )
 
+from .hierarchical_navigation import (
+    HIERARCHICAL_CHILDREN_REQUEST_SCHEMA, HIERARCHICAL_CHILDREN_PAGE_SCHEMA,
+    HierarchicalNavigationError, HierarchicalMatrixNavigator,
+)
+
 from .runtime_policy import (
     RUNTIME_POLICY_CONTRACT_VERSION, ExternalPolicyError,
     runtime_policy_snapshot, external_decision, require_external,
@@ -57,6 +62,8 @@ __all__ = [
     "HIERARCHICAL_DATAMATRIX_SCHEMA", "HIERARCHICAL_NODE_KINDS",
     "HierarchicalMatrixContractError", "validate_hierarchical_matrix",
     "hierarchical_node_path",
+    "HIERARCHICAL_CHILDREN_REQUEST_SCHEMA", "HIERARCHICAL_CHILDREN_PAGE_SCHEMA",
+    "HierarchicalNavigationError", "HierarchicalMatrixNavigator",
     "MATRIX_NULL_ENCODING_SCHEMA", "matrix_null_encoding",
     "encode_matrix_value", "decode_matrix_delimited_records",
     "MATRIX_WORKBENCH_PREVIEW_SCHEMA", "MATRIX_EXPORT_SCHEMA",
