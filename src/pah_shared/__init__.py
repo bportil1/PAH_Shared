@@ -50,6 +50,11 @@ from .hierarchical_child_matrix import (
     locate_hierarchical_child_cell,
 )
 
+from .hierarchical_projection import (
+    HIERARCHICAL_PROJECTION_PLAN_SCHEMA, validate_hierarchical_projection_plan,
+    make_hierarchical_projected_child_matrix, locate_hierarchical_projected_cell,
+)
+
 from .runtime_policy import (
     RUNTIME_POLICY_CONTRACT_VERSION, ExternalPolicyError,
     runtime_policy_snapshot, external_decision, require_external,
@@ -64,7 +69,7 @@ def static_asset(name: str):
 
     Use importlib.resources.as_file(...) when an actual filesystem path is needed.
     """
-    if name not in {"table_view.mjs", "table_component.mjs", "table_exports.mjs", "matrix_editor.mjs", "matrix_inspector.mjs", "matrix_workbench.mjs", "hierarchical_matrix_viewer.mjs", "hierarchical_child_matrix_viewer.mjs", "hierarchical_matrix_viewer.css", "table.css", "matrix.css", "readonly_matrix.css", "readonly_matrix.mjs", "plot_adapter.mjs", "graph_adapter.mjs", "hierarchy_adapter.mjs", "interactive_graph_view.mjs", "interactive_graph_view.css", "lab_workflow_rail.mjs", "lab_workflow_rail.css"}:
+    if name not in {"table_view.mjs", "table_component.mjs", "table_exports.mjs", "matrix_editor.mjs", "matrix_inspector.mjs", "matrix_workbench.mjs", "hierarchical_matrix_viewer.mjs", "hierarchical_child_matrix_viewer.mjs", "hierarchical_projection_viewer.mjs", "hierarchical_matrix_viewer.css", "table.css", "matrix.css", "readonly_matrix.css", "readonly_matrix.mjs", "plot_adapter.mjs", "graph_adapter.mjs", "hierarchy_adapter.mjs", "interactive_graph_view.mjs", "interactive_graph_view.css", "lab_workflow_rail.mjs", "lab_workflow_rail.css"}:
         raise ValueError("Unknown PAH_Shared static asset")
     return files("pah_shared").joinpath("static", name)
 
@@ -81,6 +86,8 @@ __all__ = [
     "HierarchicalNavigationError", "HierarchicalMatrixNavigator",
     "HIERARCHICAL_CHILD_MATRIX_SCHEMA", "make_hierarchical_child_matrix",
     "locate_hierarchical_child_cell",
+    "HIERARCHICAL_PROJECTION_PLAN_SCHEMA", "validate_hierarchical_projection_plan",
+    "make_hierarchical_projected_child_matrix", "locate_hierarchical_projected_cell",
     "HIERARCHICAL_EXTRACTION_SCHEMA", "make_hierarchical_extraction",
     "validate_hierarchical_extraction",
     "HIERARCHICAL_SELECTION_SCHEMA", "HIERARCHICAL_SELECTION_PREVIEW_SCHEMA",
