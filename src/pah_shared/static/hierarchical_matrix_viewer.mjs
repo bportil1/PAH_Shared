@@ -8,6 +8,7 @@ const TABLE_SCHEMA = 'ml-lab.hierarchical-table-page@1';
 const RAW_SCHEMA = 'ml-lab.hierarchical-raw@1';
 const SELECTION_SCHEMA = 'pah-shared.hierarchical-selection@1';
 const SELECTION_PREVIEW_SCHEMA = 'pah-shared.hierarchical-selection-preview@1';
+const EXTRACTION_SCHEMA = 'pah-shared.hierarchical-subtree-extract@1';
 const isObject = x => x !== null && typeof x === 'object' && !Array.isArray(x);
 const sameSource = (a,b) => isObject(a) && isObject(b) && ['owner','artifact_id','revision'].every(k=>a[k]===b[k]);
 const isContainer = node => node?.kind === 'array' || node?.kind === 'object';
@@ -16,7 +17,7 @@ const clone = x => JSON.parse(JSON.stringify(x));
 function requireValid(ok,message){if(!ok)throw Error(`Invalid owner hierarchy response: ${message}`);}
 
 /** One mounted viewer per root; state never leaks between workspace instances. */
-export function mountHierarchicalMatrixViewer(root,{open,children,table,raw,previewSelection,pageSize=40}={}) {
+export function mountHierarchicalMatrixViewer(root,{open,children,table,raw,previewSelection,extractSelection,onExtracted,pageSize=40}={}) {
   if(!root || typeof root.replaceChildren!=='function' || ![open,children,table,raw].every(x=>typeof x==='function') || !Number.isSafeInteger(pageSize)||pageSize<=0)
     throw new TypeError('Hierarchical viewer requires a DOM root, owner callbacks, and positive pageSize');
   const doc=root.ownerDocument;
@@ -27,6 +28,8 @@ export function mountHierarchicalMatrixViewer(root,{open,children,table,raw,prev
   const selectedRoots=new Map();let selectionOffset=0,selectionBusy=false,selectionRevision=0;
   if(previewSelection!==undefined && typeof previewSelection!=='function')
     throw new TypeError('previewSelection must be an owner callback');
+  if(extractSelection!==undefined && (typeof extractSelection!=='function' || typeof onExtracted!=='function' || !previewSelection))
+    throw new TypeError('extractSelection requires previewSelection and onExtracted callbacks');
   const head=el('div'),tabs=el('div'),location=el('nav'),content=el('div'),status=el('p','Select a matrix cell and choose Inspect structured cell.');
   const selectionBar=el('section'),selectionStatus=el('p','No subtrees selected.'),selectionResults=el('div');
   selectionBar.className='hdm-viewer-selection';selectionBar.setAttribute('aria-label','Subtree selection');
@@ -45,10 +48,12 @@ export function mountHierarchicalMatrixViewer(root,{open,children,table,raw,prev
   const removeSelected=button('Remove current subtree',()=>unmarkSelected(active));
   const clearSelected=button('Clear selection',()=>{selectedRoots.clear();invalidateSelection();selectionStatus.textContent='No subtrees selected.';drawSelectionControls();});
   const previewSelected=button('Preview selected',()=>loadSelectionPreview(0));
+  const extractSelected=button('Extract selected subtrees',()=>extractCurrentSelection());
   const sampleBack=button('Previous preview page',()=>loadSelectionPreview(Math.max(0,selectionOffset-pageSize)));
   const sampleForward=button('Next preview page',()=>loadSelectionPreview(selectionOffset+pageSize));
   if(previewSelection){selectionBar.append(el('h4','Subtree selection (read-only)'),
-    addSelected,removeSelected,clearSelected,previewSelected,selectionStatus,selectionResults);
+    addSelected,removeSelected,clearSelected,previewSelected,
+    ...(extractSelection?[extractSelected]:[]),selectionStatus,selectionResults);
     root.append(selectionBar);}
   function keyPath(segments){return JSON.stringify(segments);}
   function ancestor(a,b){return a.length<=b.length && a.every((seg,i)=>keyPath([seg])===keyPath([b[i]]));}
@@ -59,6 +64,7 @@ export function mountHierarchicalMatrixViewer(root,{open,children,table,raw,prev
     removeSelected.disabled=!active||!selectedRoots.has(active)||selectionBusy;
     clearSelected.disabled=!selectedRoots.size||selectionBusy;
     previewSelected.disabled=!binding||!selectedRoots.size||selectionBusy;
+    extractSelected.disabled=!extractSelection||!binding||!selectedRoots.size||selectionBusy;
   }
   function markSelected(id){
     if(!previewSelection||!binding||!nodes.has(id)||selectionBusy)return false;
@@ -85,6 +91,39 @@ export function mountHierarchicalMatrixViewer(root,{open,children,table,raw,prev
       artifact_id:binding.source.artifact_id,revision:binding.source.revision}),
       matrix_id:binding.matrix_id,cell:{row_id:binding.row_id,column_id:binding.column_id},
       mode:'complete_subtree',roots:[...selectedRoots.values()].map(clone)};
+  }
+  async function extractCurrentSelection(){
+    if(!extractSelection||!binding||!selectedRoots.size||selectionBusy)return;
+    const recipe=selectionRecipe(),revision=selectionRevision,source=clone(binding.source);
+    selectionBusy=true;drawSelectionControls();
+    selectionStatus.textContent='Reauthorizing and extracting selected complete subtrees…';
+    try{
+      const result=await extractSelection({mode:'extract',source,
+        row_id:binding.row_id,column_id:binding.column_id,selection:recipe});
+      if(disposed||revision!==selectionRevision||!binding)return;
+      requireValid(result?.schema===EXTRACTION_SCHEMA && result.scope==='detached_unpublished' &&
+        sameSource(result.source,source) && result.matrix_id===binding.matrix_id &&
+        result.cell?.row_id===binding.row_id && result.cell?.column_id===binding.column_id &&
+        JSON.stringify(result.selection)===JSON.stringify(recipe) &&
+        Array.isArray(result.roots) && result.roots.length===recipe.roots.length &&
+        typeof result.artifact_id==='string' &&
+        result.derived_source?.artifact_id===result.artifact_id &&
+        typeof result.content_fingerprint==='string', 'detached extraction identity');
+      for(let i=0;i<result.roots.length;i++){
+        const extracted=result.roots[i],selected=recipe.roots[i];
+        requireValid(extracted?.source_node_id===selected.node_id &&
+          JSON.stringify(extracted.source_segments)===JSON.stringify(selected.segments) &&
+          typeof extracted.json_text==='string' && typeof extracted.content_sha256==='string' &&
+          typeof extracted.extracted_root_id==='string', 'extracted root binding');
+      }
+      // Owner subsequently validates hashes and JSON before detached browsing;
+      // these UI checks are not cryptographic authentication of the response.
+      await onExtracted(clone(result));
+      if(!disposed&&revision===selectionRevision){
+        selectionStatus.textContent=`Extracted ${result.roots.length} detached subtree(s). Source unchanged; artifact is not yet registered.`;
+      }
+    }catch(error){if(!disposed&&revision===selectionRevision)selectionStatus.textContent=error.message||String(error);}
+    finally{selectionBusy=false;drawSelectionControls();}
   }
   async function loadSelectionPreview(at){
     if(!previewSelection||!binding||!selectedRoots.size||selectionBusy)return;

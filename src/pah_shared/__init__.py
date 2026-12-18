@@ -40,6 +40,11 @@ from .hierarchical_selection import (
     validate_hierarchical_selection, canonical_selection_paths,
 )
 
+from .hierarchical_extraction import (
+    HIERARCHICAL_EXTRACTION_SCHEMA, make_hierarchical_extraction,
+    validate_hierarchical_extraction,
+)
+
 from .runtime_policy import (
     RUNTIME_POLICY_CONTRACT_VERSION, ExternalPolicyError,
     runtime_policy_snapshot, external_decision, require_external,
@@ -69,6 +74,8 @@ __all__ = [
     "hierarchical_node_path",
     "HIERARCHICAL_CHILDREN_REQUEST_SCHEMA", "HIERARCHICAL_CHILDREN_PAGE_SCHEMA",
     "HierarchicalNavigationError", "HierarchicalMatrixNavigator",
+    "HIERARCHICAL_EXTRACTION_SCHEMA", "make_hierarchical_extraction",
+    "validate_hierarchical_extraction",
     "HIERARCHICAL_SELECTION_SCHEMA", "HIERARCHICAL_SELECTION_PREVIEW_SCHEMA",
     "validate_hierarchical_selection", "canonical_selection_paths",
     "MATRIX_NULL_ENCODING_SCHEMA", "matrix_null_encoding",
